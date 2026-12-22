@@ -23,10 +23,10 @@ DEBATES_FILE = Path("data/debates.json")
 def create_debate_pdf(title, subtitle, messages):
     """Létrehoz egy letölthető PDF fájlt a vitafolyamból."""
     pdf = FPDF()
+    pdf.set_margins(15, 15, 15)
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=15)
 
-    # Unicode font keresése Linuxon (Streamlit Cloud) vagy fallback
     font_regular = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     font_bold = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
@@ -40,35 +40,42 @@ def create_debate_pdf(title, subtitle, messages):
         use_unicode = False
 
     def clean_txt(text):
-        # Markdown csillagok és emojik tisztítása a PDF-hez
-        t = text.replace("**", "").replace("### ", "").replace("#### ", "")
+        t = str(text).replace("**", "").replace("### ", "").replace("#### ", "").replace("\t", " ")
         t = re.sub(r'[^\x00-\x7FáéíóöőúüűÁÉÍÓÖŐÚÜŰ\s\.,;:!\?\-\(\)\[\]\"\'\/–—•0-9]', '', t)
         if not use_unicode:
             repl = {'ő': 'o', 'ű': 'u', 'Ő': 'O', 'Ű': 'U'}
             for k, v in repl.items():
                 t = t.replace(k, v)
             t = t.encode('latin-1', 'ignore').decode('latin-1')
-        return t
+        return t.strip() or " "
 
+    w = pdf.epw
+
+    pdf.set_x(pdf.l_margin)
     pdf.set_font(font_family, "B", 15)
-    pdf.multi_cell(0, 9, clean_txt(title))
+    pdf.multi_cell(w, 9, clean_txt(title))
+
+    pdf.set_x(pdf.l_margin)
     pdf.set_font(font_family, "", 10)
     pdf.set_text_color(100, 100, 100)
-    pdf.multi_cell(0, 6, clean_txt(subtitle))
+    pdf.multi_cell(w, 6, clean_txt(subtitle))
     pdf.ln(5)
 
     for m in messages:
+        pdf.set_x(pdf.l_margin)
         pdf.set_text_color(20, 60, 120) if m.get("is_ai") else pdf.set_text_color(40, 40, 40)
         pdf.set_font(font_family, "B", 11)
         header = f"{m['user']} ({m.get('stance', '')}) - {m.get('timestamp', '')}"
-        pdf.multi_cell(0, 7, clean_txt(header))
+        pdf.multi_cell(w, 7, clean_txt(header))
 
+        pdf.set_x(pdf.l_margin)
         pdf.set_text_color(0, 0, 0)
         pdf.set_font(font_family, "", 10)
-        pdf.multi_cell(0, 6, clean_txt(m['text']))
+        pdf.multi_cell(w, 6, clean_txt(m['text']))
         pdf.ln(4)
 
     return bytes(pdf.output())
+
 
 # --- GEMINI AI KLIENS ÉS GYORSÍTOTT HÍVÁS ---
 def get_gemini_client():
