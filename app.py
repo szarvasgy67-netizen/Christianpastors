@@ -70,18 +70,29 @@ Most {user_name} ezt írta ({stance}):
 Válaszolj neki {book['author']} szerepében!
 """
 
-    try:
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=0.7
+    models_to_try = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3-flash-preview"
+    ]
+    last_error = ""
+    for model_name in models_to_try:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=0.7
+                )
             )
-        )
-        return response.text
-    except Exception as e:
-        return f"⚠️ Hiba történt az AI válasz generálásakor: {str(e)}"
+            return response.text
+        except Exception as e:
+            last_error = str(e)
+            continue
+
+    return f"⚠️ Egyik Gemini modell sem érhető el jelenleg. Utolsó hiba: {last_error}"
+
 
 # --- ADATKEZELŐ FÜGGVÉNYEK ---
 def init_storage():
