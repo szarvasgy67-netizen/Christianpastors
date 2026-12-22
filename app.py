@@ -39,6 +39,9 @@ def init_storage():
             "* **A megtérés természete:** A bibliai *metanoia* nem csupán véleményváltozás, hanem a bűntől való elfordulás és Isten felé fordulás.\n"
             "* **Jézus mint Úr és Megváltó:** Krisztus személye nem osztható meg; nem lehet elfogadni a keresztjét a trónja nélkül.\n"
             "* **A gyümölcsök szükségszerűsége:** A jó cselekedetek nem *feltételei* az üdvösségnek, hanem annak elkerülhetetlen *következményei*.\n\n"
+            "### PELDAK\n"
+            "* **Az 1980-as évek amerikai evangéliumi válsága:** MacArthur lelkipásztori szolgálata során tömegesen találkozott olyanokkal, akik gyerekként egy nyári táborban vagy evangélizáción \"elmondtak egy imát\", majd évtizedekig nyílt bűnben és istentelenségben éltek, mégis meg voltak győződve arról, hogy \"egyszer üdvözültek, örökre üdvözültek\".\n"
+            "* **A gazdag ifjú esete (Márk 10:17-22):** MacArthur kulcspéldája arra, hogy Jézus sosem adott olcsó, felszínes belépőt az örök életbe, hanem azonnal szembesítette a bűnös a bálványaival.\n\n"
             "### BIBLIA\n"
             "* **Máté 7:21-23:** Sokan mondják majd \"Uram, Uram\", de akik nem cselekszik az Atya akaratát, azokat Jézus elutasítja.\n"
             "* **Lukács 14:25-33:** A tanítványság költségének kiszámítása – Jézus nem olcsó belépőt kínált, hanem teljes önmegtagadást.\n"
@@ -67,6 +70,9 @@ def init_storage():
             "* **A hatalom átruházása:** Jézus legyőzte a Sátánt, és a nevében adott hatalmat átadta a gyülekezetnek (Lukács 10:19).\n"
             "* **A szavak ereje (Pozitív megvallás):** A hitet a szívben kell hinni és a szájjal kell megvallani; a negatív beszéd teret enged az ellenségnek.\n"
             "* **Betegség és elnyomás elleni fellépés:** A hívőnek nem Istent kell kérlelnie, hogy tegyen valamit az ördög ellen, hanem neki magának kell parancsolnia Jézus nevében.\n\n"
+            "### PELDAK\n"
+            "* **1934, 17 évesen, halálos ágyon (Texas):** Veleszületett szívbetegséggel és bénulással feküdt, öt orvos lemondott róla. A Márk 11:23-24-et olvasva jutott arra a felismerésre, hogy \"hinnie kell, hogy meggyógyult, mielőtt látná\". Kimondta hitből, és felkelt az ágyból.\n"
+            "* **A démoni látomás (1952):** Hagin beszámolója szerint egy látomásban Jézus megjelent neki, miközben egy démon zajongott közöttük; Jézus nem űzte el a démont, hanem azt mondta Haginnek: *\"Te tegyél ellene valamit, én már neked adtam a hatalmat!\"*\n\n"
             "### BIBLIA\n"
             "* **Efézus 1:18-23 és 2:6:** Krisztus minden fejedelemség és hatalmasság fölé emeltetett, és minket vele együtt ültetett a mennyekbe.\n"
             "* **Lukács 10:19:** \"Íme, hatalmat adtam nektek, hogy kígyókon és skorpiókon tapodjatok...\"\n"
@@ -86,7 +92,7 @@ def init_storage():
             f.write(sample_2)
 
 def parse_book_file(filepath):
-    """Beolvassa a Markdown fájlt, szétválasztja a YAML fejlécet és a 3 fő szekciót."""
+    """Beolvassa a Markdown fájlt, szétválasztja a YAML fejlécet és a 4 fő szekciót."""
     with open(filepath, "r", encoding="utf-8") as f:
         content = f.read()
 
@@ -97,14 +103,17 @@ def parse_book_file(filepath):
     meta = yaml.safe_load(parts[1])
     body = parts[2]
 
-    sections = {"KIVONAT": "", "BIBLIA": "", "MERLEG": ""}
+    sections = {"KIVONAT": "", "PELDAK": "", "BIBLIA": "", "MERLEG": ""}
     current_sec = None
     for line in body.splitlines():
-        if line.strip() == "### KIVONAT":
+        s_line = line.strip()
+        if s_line == "### KIVONAT":
             current_sec = "KIVONAT"
-        elif line.strip() == "### BIBLIA":
+        elif s_line == "### PELDAK":
+            current_sec = "PELDAK"
+        elif s_line == "### BIBLIA":
             current_sec = "BIBLIA"
-        elif line.strip() == "### MERLEG":
+        elif s_line == "### MERLEG":
             current_sec = "MERLEG"
         elif current_sec:
             sections[current_sec] += line + "\n"
@@ -172,8 +181,9 @@ if mode == "📚 Könyvek & Vitarész":
         st.markdown("**Kulcs igeszakaszok:** " + ", ".join([f"*{v}*" for v in book.get("bible_anchors", [])]))
         st.markdown("---")
 
-        tab1, tab2, tab3, tab4 = st.tabs([
+        tab1, tab2, tab3, tab4, tab5 = st.tabs([
             "📝 Mélykivonat",
+            "💡 Alapító Példák & Tapasztalatok",
             "✝️ Bibliai alapozás",
             "⚖️ Teológiai Mérleg (Súlypontok)",
             "💬 Vitarész & Hozzászólások"
@@ -183,12 +193,20 @@ if mode == "📚 Könyvek & Vitarész":
             st.markdown(book["sections"]["KIVONAT"])
 
         with tab2:
-            st.markdown(book["sections"]["BIBLIA"])
+            peldak = book["sections"].get("PELDAK", "").strip()
+            if peldak:
+                st.info("Az alábbi személyes élmények, életrajzi fordulópontok vagy híres példázatok adják a könyv kiindulópontját:")
+                st.markdown(peldak)
+            else:
+                st.caption("Ehhez a könyvhöz még nem rögzítettünk külön alapító példát vagy élettapasztalatot.")
 
         with tab3:
-            st.markdown(book["sections"]["MERLEG"])
+            st.markdown(book["sections"]["BIBLIA"])
 
         with tab4:
+            st.markdown(book["sections"]["MERLEG"])
+
+        with tab5:
             st.subheader(f"Vita és reflexiók: {book['title']}")
             st.info("Itt megoszthatod, miben látsz bibliai igazságot a szerző tanításában, és hol érzel tévedést vagy aránytévesztést.")
 
@@ -221,7 +239,7 @@ if mode == "📚 Könyvek & Vitarész":
 # --- 2. NÉZET: SZERZŐK ÖSSZEVETÉSE ---
 elif mode == "⚖️ Szerzők Összevetése":
     st.title("Szerzők és Teológiai Súlypontok Összevetése")
-    st.write("Válassz ki két könyvet, hogy egymás mellett lásd a kivonatukat, a bibliai érveiket és a kritikai mérlegüket.")
+    st.write("Válassz ki két könyvet, hogy egymás mellett lásd a kivonatukat, a példáikat, a bibliai érveiket és a kritikai mérlegüket.")
 
     if len(books) < 2:
         st.warning("Az összevetéshez legalább két könyvre van szükség az adatbázisban.")
@@ -235,11 +253,23 @@ elif mode == "⚖️ Szerzők Összevetése":
 
         compare_section = st.radio(
             "Mit szeretnél összehasonlítani?",
-            ["⚖️ Teológiai Mérleg (Erősségek és Kritika)", "📝 Mélykivonat", "✝️ Bibliai alapozás"],
+            [
+                "⚖️ Teológiai Mérleg (Erősségek és Kritika)",
+                "📝 Mélykivonat",
+                "💡 Alapító Példák & Tapasztalatok",
+                "✝️ Bibliai alapozás"
+            ],
             horizontal=True
         )
 
-        sec_key = "MERLEG" if "Mérleg" in compare_section else ("KIVONAT" if "Mélykivonat" in compare_section else "BIBLIA")
+        if "Mérleg" in compare_section:
+            sec_key = "MERLEG"
+        elif "Mélykivonat" in compare_section:
+            sec_key = "KIVONAT"
+        elif "Példák" in compare_section:
+            sec_key = "PELDAK"
+        else:
+            sec_key = "BIBLIA"
 
         left_book = book_map[left_choice]
         right_book = book_map[right_choice]
@@ -250,12 +280,14 @@ elif mode == "⚖️ Szerzők Összevetése":
         with c_left:
             st.subheader(left_book["author"])
             st.caption(f"*{left_book['title']}* ({left_book['tradition']})")
-            st.markdown(left_book["sections"][sec_key])
+            content_l = left_book["sections"].get(sec_key, "").strip()
+            st.markdown(content_l if content_l else "*Nincs rögzített adat ebben a szekcióban.*")
 
         with c_right:
             st.subheader(right_book["author"])
             st.caption(f"*{right_book['title']}* ({right_book['tradition']})")
-            st.markdown(right_book["sections"][sec_key])
+            content_r = right_book["sections"].get(sec_key, "").strip()
+            st.markdown(content_r if content_r else "*Nincs rögzített adat ebben a szekcióban.*")
 
 # --- 3. NÉZET: ÚJ KÖNYV HOZZÁADÁSA FELÜLETRŐL ---
 elif mode == "➕ Új könyv hozzáadása":
@@ -276,9 +308,10 @@ elif mode == "➕ Új könyv hozzáadása":
         bible_str = st.text_input("Kulcs igehelyek (vesszővel elválasztva):", placeholder="Lukács 15:11-32, Róma 3:21-26")
 
         kivonat_txt = st.text_area("1. Mélykivonat (Markdown formázás használható):", height=200)
-        biblia_txt = st.text_area("2. Bibliai alapozás és exegézis:", height=150)
+        peldak_txt = st.text_area("2. Alapító Példák & Élettapasztalatok (mire alapozza a szerző a könyvet):", height=130)
+        biblia_txt = st.text_area("3. Bibliai alapozás és exegézis:", height=150)
         merleg_txt = st.text_area(
-            "3. Teológiai Mérleg (Erősségek és Kritikai pontok):",
+            "4. Teológiai Mérleg (Erősségek és Kritikai pontok):",
             height=180,
             value="#### Miben van igazsága? (Erősségek)\n* \n\n#### Hol lehet tévedése vagy súlypont-problémája? (Kritika)\n* "
         )
@@ -306,6 +339,9 @@ elif mode == "➕ Új könyv hozzáadása":
                     "",
                     "### KIVONAT",
                     kivonat_txt,
+                    "",
+                    "### PELDAK",
+                    peldak_txt,
                     "",
                     "### BIBLIA",
                     biblia_txt,
