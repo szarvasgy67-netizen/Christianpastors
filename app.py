@@ -78,20 +78,11 @@ def create_debate_pdf(title, subtitle, messages):
 
 
 # --- GEMINI AI KLIENS ÉS GYORSÍTOTT HÍVÁS ---
-def get_gemini_client():
-    api_key = None
-    if "GEMINI_API_KEY" in st.secrets:
-        api_key = st.secrets["GEMINI_API_KEY"]
-    elif os.environ.get("GEMINI_API_KEY"):
-        api_key = os.environ.get("GEMINI_API_KEY")
-    return genai.Client(api_key=api_key) if api_key else None
-
 def call_gemini_fast(system_instruction, prompt):
     client = get_gemini_client()
     if not client:
         return "⚠️ Nem található GEMINI_API_KEY a Streamlit Secrets beállításokban."
 
-    # Ha már van bevált modell a munkamenetben, azt tesszük előre
     default_models = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview"]
     working = st.session_state.get("working_gemini_model")
     if working and working in default_models:
@@ -107,7 +98,9 @@ def call_gemini_fast(system_instruction, prompt):
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
-                    temperature=0.7
+                    temperature=0.7,
+                    max_output_tokens=700,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0)
                 )
             )
             st.session_state["working_gemini_model"] = model_name
@@ -117,6 +110,7 @@ def call_gemini_fast(system_instruction, prompt):
             continue
 
     return f"⚠️ Egyik Gemini modell sem érhető el jelenleg. Utolsó hiba: {last_error}"
+
 
 def generate_author_reply(book, user_name, stance, user_comment, past_debates):
     history_text = ""
