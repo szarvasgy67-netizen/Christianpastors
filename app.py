@@ -78,6 +78,14 @@ def create_debate_pdf(title, subtitle, messages):
 
 
 # --- GEMINI AI KLIENS ÉS GYORSÍTOTT HÍVÁS ---
+
+def get_gemini_client():
+    api_key = None
+    if "GEMINI_API_KEY" in st.secrets:
+        api_key = st.secrets["GEMINI_API_KEY"]
+    elif os.environ.get("GEMINI_API_KEY"):
+        api_key = os.environ.get("GEMINI_API_KEY")
+    return genai.Client(api_key=api_key) if api_key else None
 def call_gemini_fast(system_instruction, prompt):
     client = get_gemini_client()
     if not client:
