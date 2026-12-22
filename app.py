@@ -7,6 +7,7 @@ from pathlib import Path
 from datetime import datetime
 from google import genai
 from google.genai import types
+from fpdf import FPDF
 
 # --- KONFIGURÁCIÓ ---
 st.set_page_config(
@@ -18,24 +19,99 @@ st.set_page_config(
 BOOKS_DIR = Path("data/books")
 DEBATES_FILE = Path("data/debates.json")
 
-# --- GEMINI AI KLIENS INICIALIZÁLÁSA ---
+# --- PDF GENERÁLÓ (MAGYAR ÉKEZETEKKEZ) ---
+def create_debate_pdf(title, subtitle, messages):
+    """Létrehoz egy letölthető PDF fájlt a vitafolyamból."""
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=15)
+
+    # Unicode font keresése Linuxon (Streamlit Cloud) vagy fallback
+    font_regular = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    font_bold = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+    if os.path.exists(font_regular) and os.path.exists(font_bold):
+        pdf.add_font("DejaVu", "", font_regular)
+        pdf.add_font("DejaVu", "B", font_bold)
+        font_family = "DejaVu"
+        use_unicode = True
+    else:
+        font_family = "Helvetica"
+        use_unicode = False
+
+    def clean_txt(text):
+        # Markdown csillagok és emojik tisztítása a PDF-hez
+        t = text.replace("**", "").replace("### ", "").replace("#### ", "")
+        t = re.sub(r'[^\x00-\x7FáéíóöőúüűÁÉÍÓÖŐÚÜŰ\s\.,;:!\?\-\(\)\[\]\"\'\/–—•0-9]', '', t)
+        if not use_unicode:
+            repl = {'ő': 'o', 'ű': 'u', 'Ő': 'O', 'Ű': 'U'}
+            for k, v in repl.items():
+                t = t.replace(k, v)
+            t = t.encode('latin-1', 'ignore').decode('latin-1')
+        return t
+
+    pdf.set_font(font_family, "B", 15)
+    pdf.multi_cell(0, 9, clean_txt(title))
+    pdf.set_font(font_family, "", 10)
+    pdf.set_text_color(100, 100, 100)
+    pdf.multi_cell(0, 6, clean_txt(subtitle))
+    pdf.ln(5)
+
+    for m in messages:
+        pdf.set_text_color(20, 60, 120) if m.get("is_ai") else pdf.set_text_color(40, 40, 40)
+        pdf.set_font(font_family, "B", 11)
+        header = f"{m['user']} ({m.get('stance', '')}) - {m.get('timestamp', '')}"
+        pdf.multi_cell(0, 7, clean_txt(header))
+
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_font(font_family, "", 10)
+        pdf.multi_cell(0, 6, clean_txt(m['text']))
+        pdf.ln(4)
+
+    return bytes(pdf.output())
+
+# --- GEMINI AI KLIENS ÉS GYORSÍTOTT HÍVÁS ---
 def get_gemini_client():
     api_key = None
     if "GEMINI_API_KEY" in st.secrets:
         api_key = st.secrets["GEMINI_API_KEY"]
     elif os.environ.get("GEMINI_API_KEY"):
         api_key = os.environ.get("GEMINI_API_KEY")
-    
-    if api_key:
-        return genai.Client(api_key=api_key)
-    return None
+    return genai.Client(api_key=api_key) if api_key else None
 
-def generate_author_reply(book, user_name, stance, user_comment, past_debates):
-    """Megszólaltatja az adott könyv szerzőjét a saját logikája és teológiája szerint."""
+def call_gemini_fast(system_instruction, prompt):
     client = get_gemini_client()
     if not client:
         return "⚠️ Nem található GEMINI_API_KEY a Streamlit Secrets beállításokban."
 
+    # Ha már van bevált modell a munkamenetben, azt tesszük előre
+    default_models = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview"]
+    working = st.session_state.get("working_gemini_model")
+    if working and working in default_models:
+        models_to_try = [working] + [m for m in default_models if m != working]
+    else:
+        models_to_try = default_models
+
+    last_error = ""
+    for model_name in models_to_try:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=0.7
+                )
+            )
+            st.session_state["working_gemini_model"] = model_name
+            return response.text
+        except Exception as e:
+            last_error = str(e)
+            continue
+
+    return f"⚠️ Egyik Gemini modell sem érhető el jelenleg. Utolsó hiba: {last_error}"
+
+def generate_author_reply(book, user_name, stance, user_comment, past_debates):
     history_text = ""
     for item in past_debates[-6:]:
         history_text += f"- {item['user']} ({item['stance']}): {item['text']}\n"
@@ -48,18 +124,13 @@ FELADATOD:
 - Válaszolj egyes szám első személyben ("én"), pontosan {book['author']} gondolkodásmódját, szókincsét, teológiai meggyőződéseit és érvelési logikáját követve.
 - Védd meg a könyvedben leírt fő téziseket bibliai igékkel alátámasztva, de maradj keresztényi, tisztelettudó, pásztori vagy tanítói hangnemben.
 - Ha a felhasználó jogos súlyponti kritikát vagy bibliai árnyalatot vet fel, ismerd el annak fontosságát, de mutasd meg, miért tetted oda a hangsúlyt, ahová tetted a könyvedben.
-- Válaszolj magyar nyelven, tömören, lényegretörően és mély teológiai tartalommal (kb. 2-4 bekezdésben).
+- Válaszolj magyar nyelven, lényegretörően és mély teológiai tartalommal (kb. 2-4 bekezdésben).
 
-A KÖNYVED ADATAI ÉS KIVONATA:
-Cím: {book['title']}
-Irányzat: {book['tradition']}
+A KÖNYVED ADATAI:
+Cím: {book['title']} | Irányzat: {book['tradition']}
 Kulcsigék: {', '.join(book.get('bible_anchors', []))}
-Kivonat:
-{book['sections'].get('KIVONAT', '')}
-Bibliai alapozás:
-{book['sections'].get('BIBLIA', '')}
+Kivonat: {book['sections'].get('KIVONAT', '')[:2500]}
 """
-
     prompt = f"""
 Korábbi beszélgetés előzményei:
 {history_text if history_text else "(Ez a vita első hozzászólása.)"}
@@ -69,31 +140,37 @@ Most {user_name} ezt írta ({stance}):
 
 Válaszolj neki {book['author']} szerepében!
 """
+    return call_gemini_fast(system_instruction, prompt)
 
-    models_to_try = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3-flash-preview"
-    ]
-    last_error = ""
-    for model_name in models_to_try:
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    temperature=0.7
-                )
-            )
-            return response.text
-        except Exception as e:
-            last_error = str(e)
-            continue
+def generate_roundtable_turn(speaker_book, opponent_book, topic, history_list):
+    """Kerekasztal-vitában az egyik szerző reagál a témára és a másik szerző szavaira."""
+    hist_txt = ""
+    for m in history_list[-6:]:
+        hist_txt += f"{m['user']}: {m['text']}\n\n"
 
-    return f"⚠️ Egyik Gemini modell sem érhető el jelenleg. Utolsó hiba: {last_error}"
+    system_instruction = f"""
+Te most {speaker_book['author']} vagy ("{speaker_book['title']}", {speaker_book['tradition']}).
+Egy nyilvános teológiai kerekasztal-beszélgetésen veszel részt, ahol a beszélgetőpartnered {opponent_book['author']} ("{opponent_book['title']}", {opponent_book['tradition']}).
 
+FELADATOD:
+- Szólalj meg egyes szám első személyben ("én"), pontosan {speaker_book['author']} teológiai logikájával, stílusával és bibliai érveivel.
+- Ha {opponent_book['author']} már megszólalt előtted, reagálj közvetlenül az ő állításaira és igemagyarázatára (nevezzük nevén, ahol egyetértesz vele, erősítsd meg, ahol pedig tévedést vagy súlyponti eltolódást látsz nála, ott bibliai igékkel szembesítsd!).
+- Maradj testvéri, méltóságteljes, de teológiailag határozott és éles.
+- Válaszolj magyarul, 2-3 tömör, ütős bekezdésben.
 
+SAJÁT KÖNYVED HÁTTERE:
+Kulcsigék: {', '.join(speaker_book.get('bible_anchors', []))}
+Kivonat: {speaker_book['sections'].get('KIVONAT', '')[:2000]}
+"""
+    prompt = f"""
+A kerekasztal-vita témája / kérdése: "{topic}"
+
+Eddigi beszélgetés:
+{hist_txt if hist_txt else "(Te nyitod meg a vitát ebben a témában!)"}
+
+Most te következel, {speaker_book['author']}!
+"""
+    return call_gemini_fast(system_instruction, prompt)
 # --- ADATKEZELŐ FÜGGVÉNYEK ---
 def init_storage():
     BOOKS_DIR.mkdir(parents=True, exist_ok=True)
@@ -164,14 +241,21 @@ books = load_all_books()
 st.sidebar.title("📖 Teológiai Könyvtár")
 mode = st.sidebar.radio(
     "Nézet kiválasztása:",
-    ["📚 Könyvek & AI Vita", "⚖️ Szerzők Összevetése", "➕ Új könyv hozzáadása"]
+    [
+        "📚 Könyvek & AI Vita",
+        "🎙️ Kerekasztal-vita (2 Szerző)",
+        "🔍 Téma- és Igehely-kereső",
+        "⚖️ Szerzők Összevetése",
+        "➕ Új könyv hozzáadása"
+    ]
 )
 
 st.sidebar.markdown("---")
 all_traditions = sorted(list(set(b["tradition"] for b in books)))
 selected_tradition = st.sidebar.multiselect("Szűrés irányzatra:", all_traditions, default=all_traditions)
 filtered_books = [b for b in books if b["tradition"] in selected_tradition]
-# --- 1. NÉZET: KÖNYVEK & AI VITA ---
+
+# --- 1. NÉZET: KÖNYVEK & AI VITA (CHAT + PDF) ---
 if mode == "📚 Könyvek & AI Vita":
     st.title("Keresztény Könyvkivonatok és Teológiai Mérleg")
 
@@ -218,8 +302,41 @@ if mode == "📚 Könyvek & AI Vita":
 
         with tab5:
             st.subheader(f"Teológiai vita: {book['author']} – {book['title']}")
-            st.info(f"Tegyél fel kérdést vagy fogalmazz meg kritikát! A rendszer megszólaltatja **{book['author']}** karakterét, aki a saját könyve és bibliai logikája alapján válaszol.")
+            st.info(f"Vitatkozz **{book['author']}** karakterével! A rendszer megjegyzi a korábbi érveidet, és a végén PDF-ben is letöltheted a vitát.")
 
+            debates = load_debates().get(book["id"], [])
+            if not debates:
+                st.caption("Még nem indult el a vita ennél a könyvnél. Írd le az első kérdésedet vagy kritikádat alul!")
+            else:
+                for d in debates:
+                    is_ai_msg = d.get("is_ai", False) or d["user"].startswith("🤖")
+                    with st.container(border=True):
+                        if is_ai_msg:
+                            st.markdown(f"**:blue[{d['user']}]** • `{d['stance']}` • *{d['timestamp']}*")
+                        else:
+                            st.markdown(f"**{d['user']}** • `{d['stance']}` • *{d['timestamp']}*")
+                        st.markdown(d["text"])
+
+                col_pdf, col_del = st.columns([2, 1])
+                pdf_bytes = create_debate_pdf(
+                    f"Teológiai vita: {book['author']} – {book['title']}",
+                    f"Irányzat: {book['tradition']} | Dátum: {datetime.now().strftime('%Y-%m-%d')}",
+                    debates
+                )
+                col_pdf.download_button(
+                    label="📄 Vita letöltése PDF-ben",
+                    data=pdf_bytes,
+                    file_name=f"vita_{book['id']}.pdf",
+                    mime="application/pdf"
+                )
+                if col_del.button("🗑️ Vita törlése (Újrakezdés)", key=f"clear_{book['id']}"):
+                    all_debates = load_debates()
+                    all_debates[book["id"]] = []
+                    with open(DEBATES_FILE, "w", encoding="utf-8") as f:
+                        json.dump(all_debates, f, ensure_ascii=False, indent=2)
+                    st.rerun()
+
+            st.markdown("---")
             with st.form("debate_form", clear_on_submit=True):
                 c1, c2 = st.columns([1, 2])
                 user_name = c1.text_input("Neved:", value="Olvasó")
@@ -229,16 +346,16 @@ if mode == "📚 Könyvek & AI Vita":
                     "🟢 Megerősítés (Bibliai igazság)",
                     "🔵 Kérdés / Kiegészítés"
                 ])
-                comment = st.text_area("Érvelésed vagy kérdésed (érdemes igehelyekre hivatkozni):", height=120)
+                comment = st.text_area("Következő érved vagy viszontválaszod:", height=110)
                 ask_ai = st.checkbox(f"🤖 Válaszoljon {book['author']} (AI szimuláció)", value=True)
-                submitted = st.form_submit_button("Beküldés")
+                submitted = st.form_submit_button("Válasz küldése")
 
                 if submitted and comment.strip():
                     past = load_debates().get(book["id"], [])
                     save_debate_comment(book["id"], user_name or "Olvasó", stance, comment.strip(), is_ai=False)
 
                     if ask_ai:
-                        with st.spinner(f"{book['author']} éppen átgondolja a válaszaidat a Szentírás fényében..."):
+                        with st.spinner(f"{book['author']} éppen fogalmazza a válaszát..."):
                             ai_reply = generate_author_reply(book, user_name or "Olvasó", stance, comment.strip(), past)
                             save_debate_comment(
                                 book["id"],
@@ -248,29 +365,150 @@ if mode == "📚 Könyvek & AI Vita":
                                 is_ai=True
                             )
                     st.rerun()
+# --- 2. NÉZET: KEREKASZTAL-VITA (2 SZERZŐ EGYMÁS ELLEN + PDF) ---
+elif mode == "🎙️ Kerekasztal-vita (2 Szerző)":
+    st.title("🎙️ Teológiai Kerekasztal-vita (2 Szerző)")
+    st.write("Ültess le két szerzőt egymással szembe egy általad megadott bibliai kérdésben, és kövesd az érvelésüket – vagy szólj bele te is!")
 
-            st.markdown("---")
-            debates = load_debates().get(book["id"], [])
-            if not debates:
-                st.caption("Még nem indult el a vita ennél a könyvnél. Írd le az első kérdésedet vagy kritikádat!")
+    if len(books) < 2:
+        st.warning("A kerekasztal-vitához legalább két könyvre van szükség az adatbázisban.")
+    else:
+        book_map = {f"{b['author']} – {b['title']}": b for b in books}
+        options = list(book_map.keys())
+
+        c1, c2 = st.columns(2)
+        author1_label = c1.selectbox("1. Szerző (Vitaindító):", options, index=0)
+        author2_label = c2.selectbox("2. Szerző (Vitatárs):", options, index=min(1, len(options)-1))
+
+        rt_topic = st.text_input(
+            "Vitakérdés vagy igehely:",
+            placeholder="pl. Garantált-e a testi gyógyulás minden hívőnek a Márk 11:24 és 1Péter 2:24 alapján?"
+        )
+
+        if "rt_history" not in st.session_state:
+            st.session_state["rt_history"] = []
+        if "rt_topic_saved" not in st.session_state:
+            st.session_state["rt_topic_saved"] = ""
+
+        b1 = book_map[author1_label]
+        b2 = book_map[author2_label]
+
+        col_btn1, col_btn2, col_btn3 = st.columns([2, 2, 1])
+
+        if col_btn1.button(f"▶️ Vita indítása / {b1['author']} szólal meg", use_container_width=True):
+            if not rt_topic.strip():
+                st.error("Előbb írj be egy vitakérdést vagy igehelyet!")
             else:
-                # Fordított sorrendben jelenítjük meg a köröket, vagy időrendben, hogy követhető legyen a párbeszéd
-                for d in debates:
-                    is_ai_msg = d.get("is_ai", False) or d["user"].startswith("🤖")
-                    with st.container(border=True):
-                        if is_ai_msg:
-                            st.markdown(f"**:blue[{d['user']}]** • `{d['stance']}` • *{d['timestamp']}*")
-                        else:
-                            st.markdown(f"**{d['user']}** • `{d['stance']}` • *{d['timestamp']}*")
-                        st.markdown(d["text"])
-                if st.button("🗑️ Vita törlése (Újrakezdés)", key=f"clear_{book['id']}"):
-                    all_debates = load_debates()
-                    all_debates[book["id"]] = []
-                    with open(DEBATES_FILE, "w", encoding="utf-8") as f:
-                        json.dump(all_debates, f, ensure_ascii=False, indent=2)
-                    st.rerun()
+                if st.session_state["rt_topic_saved"] != rt_topic.strip():
+                    st.session_state["rt_history"] = []
+                    st.session_state["rt_topic_saved"] = rt_topic.strip()
+                with st.spinner(f"{b1['author']} gondolkodik..."):
+                    reply1 = generate_roundtable_turn(b1, b2, rt_topic.strip(), st.session_state["rt_history"])
+                    st.session_state["rt_history"].append({
+                        "user": f"🎙️ {b1['author']}",
+                        "stance": b1["tradition"],
+                        "text": reply1,
+                        "is_ai": True,
+                        "timestamp": datetime.now().strftime("%H:%M")
+                    })
+                st.rerun()
 
-# --- 2. NÉZET: SZERZŐK ÖSSZEVETÉSE ---
+        if col_btn2.button(f"⏭️ {b2['author']} válaszol", use_container_width=True):
+            if not rt_topic.strip():
+                st.error("Előbb írj be egy vitakérdést vagy igehelyet!")
+            else:
+                if st.session_state["rt_topic_saved"] != rt_topic.strip():
+                    st.session_state["rt_history"] = []
+                    st.session_state["rt_topic_saved"] = rt_topic.strip()
+                with st.spinner(f"{b2['author']} fogalmazza a válaszát..."):
+                    reply2 = generate_roundtable_turn(b2, b1, rt_topic.strip(), st.session_state["rt_history"])
+                    st.session_state["rt_history"].append({
+                        "user": f"🎙️ {b2['author']}",
+                        "stance": b2["tradition"],
+                        "text": reply2,
+                        "is_ai": True,
+                        "timestamp": datetime.now().strftime("%H:%M")
+                    })
+                st.rerun()
+
+        if col_btn3.button("🗑️ Törlés", use_container_width=True):
+            st.session_state["rt_history"] = []
+            st.session_state["rt_topic_saved"] = ""
+            st.rerun()
+
+        st.markdown("---")
+
+        # Kerekasztal beszélgetés megjelenítése
+        if st.session_state["rt_history"]:
+            st.subheader(f"Téma: {st.session_state['rt_topic_saved']}")
+            for idx, msg in enumerate(st.session_state["rt_history"]):
+                with st.container(border=True):
+                    color = "blue" if b1["author"] in msg["user"] else ("green" if b2["author"] in msg["user"] else "orange")
+                    st.markdown(f"**:{color}[{msg['user']}]** • `{msg['stance']}` • *{msg['timestamp']}*")
+                    st.markdown(msg["text"])
+
+            # Moderátori közbeszólás
+            with st.form("moderator_form", clear_on_submit=True):
+                mod_input = st.text_input("Moderátori közbeszólás / új szempont bedobása a két szerzőnek:")
+                if st.form_submit_button("Közbeszólás rögzítése"):
+                    if mod_input.strip():
+                        st.session_state["rt_history"].append({
+                            "user": "👤 Moderátor (Te)",
+                            "stance": "Kérdés / Szempont",
+                            "text": mod_input.strip(),
+                            "is_ai": False,
+                            "timestamp": datetime.now().strftime("%H:%M")
+                        })
+                        st.rerun()
+
+            # PDF letöltés a kerekasztal vitához
+            rt_pdf = create_debate_pdf(
+                f"Kerekasztal-vita: {b1['author']} vs. {b2['author']}",
+                f"Téma: {st.session_state['rt_topic_saved']} | Dátum: {datetime.now().strftime('%Y-%m-%d')}",
+                st.session_state["rt_history"]
+            )
+            st.download_button(
+                label="📄 Kerekasztal-vita letöltése PDF-ben",
+                data=rt_pdf,
+                file_name=f"kerekasztal_{b1['id']}_vs_{b2['id']}.pdf",
+                mime="application/pdf"
+            )
+
+# --- 3. NÉZET: GLOBÁLIS TÉMA- ÉS IGEHELY-KERESŐ ---
+elif mode == "🔍 Téma- és Igehely-kereső":
+    st.title("🔍 Globális Téma- és Igehely-kereső")
+    st.write("Keress rá bármilyen bibliai igehelyre (pl. `Róma 6`, `Márk 11`, `Lukács 15`) vagy teológiai kulcsszóra (pl. `kegyelem`, `gyógyulás`, `törvény`, `öröm`) az összes könyvben!")
+
+    query = st.text_input("Keresett kifejezés vagy igehely:", placeholder="pl. Róma 6 vagy kegyelem")
+
+    if query.strip():
+        q = query.strip().lower()
+        matches = []
+        for b in books:
+            searchable = (
+                b["title"].lower() + " " +
+                b["author"].lower() + " " +
+                " ".join(b.get("topics", [])).lower() + " " +
+                " ".join(b.get("bible_anchors", [])).lower() + " " +
+                b["sections"]["KIVONAT"].lower() + " " +
+                b["sections"]["BIBLIA"].lower() + " " +
+                b["sections"]["MERLEG"].lower()
+            )
+            if q in searchable:
+                matches.append(b)
+
+        st.subheader(f"Találatok száma: {len(matches)} könyv")
+        if not matches:
+            st.info("Nincs találat erre a kifejezésre. Próbálj rövidebb szótövet (pl. `Róma` vagy `bűn`).")
+        else:
+            for b in matches:
+                with st.expander(f"📖 {b['author']}: {b['title']} ({b['tradition']})", expanded=True):
+                    st.markdown("**Témák:** " + ", ".join([f"`{t}`" for t in b.get("topics", [])]))
+                    st.markdown("**Kulcsigék:** " + ", ".join([f"*{v}*" for v in b.get("bible_anchors", [])]))
+                    st.markdown("#### Teológiai Mérleg kivonata:")
+                    st.markdown(b["sections"]["MERLEG"])
+
+# --- 4. NÉZET: SZERZŐK ÖSSZEVETÉSE ---
 elif mode == "⚖️ Szerzők Összevetése":
     st.title("Szerzők és Teológiai Súlypontok Összevetése")
     st.write("Válassz ki két könyvet, hogy egymás mellett lásd a kivonatukat, a példáikat, a bibliai érveiket és a kritikai mérlegüket.")
@@ -323,7 +561,7 @@ elif mode == "⚖️ Szerzők Összevetése":
             content_r = right_book["sections"].get(sec_key, "").strip()
             st.markdown(content_r if content_r else "*Nincs rögzített adat ebben a szekcióban.*")
 
-# --- 3. NÉZET: ÚJ KÖNYV HOZZÁADÁSA FELÜLETRŐL ---
+# --- 5. NÉZET: ÚJ KÖNYV HOZZÁADÁSA FELÜLETRŐL ---
 elif mode == "➕ Új könyv hozzáadása":
     st.title("Új könyvkivonat létrehozása")
     st.write("Itt közvetlenül létrehozhatsz egy új `.md` fájlt a `data/books/` mappában, amelyet aztán GitHubra is feltölthetsz.")
@@ -360,8 +598,9 @@ elif mode == "➕ Új könyv hozzáadása":
                 topics_list = [t.strip() for t in topics_str.split(",") if t.strip()]
                 bible_list = [b.strip() for b in bible_str.split(",") if b.strip()]
 
+                sep = "---"
                 md_lines = [
-                    "---",
+                    sep,
                     f"id: {clean_id}",
                     f'title: "{title}"',
                     f'author: "{author}"',
@@ -369,7 +608,7 @@ elif mode == "➕ Új könyv hozzáadása":
                     f"year: {int(year)}",
                     f"topics: {json.dumps(topics_list, ensure_ascii=False)}",
                     f"bible_anchors: {json.dumps(bible_list, ensure_ascii=False)}",
-                    "---",
+                    sep,
                     "",
                     "### KIVONAT",
                     kivonat_txt,
