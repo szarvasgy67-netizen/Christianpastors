@@ -91,34 +91,42 @@ def call_gemini_fast(system_instruction, prompt):
     if not client:
         return "⚠️ Nem található GEMINI_API_KEY a Streamlit Secrets beállításokban."
 
-    default_models = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview"]
-    working = st.session_state.get("working_gemini_model")
-    if working and working in default_models:
-        models_to_try = [working] + [m for m in default_models if m != working]
-    else:
-        models_to_try = default_models
-
-    last_error = ""
-    for model_name in models_to_try:
+    # Automatikusan megkeressük az API kulcsodhoz elérhető leggyorsabb Flash modellt
+    if "working_gemini_model" not in st.session_state:
         try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    temperature=0.7,
-                    max_output_tokens=700,
-                    thinking_config=types.ThinkingConfig(thinking_budget=0)
-                )
+            available = [
+                m.name.replace("models/", "")
+                for m in client.models.list()
+                if "flash" in m.name.lower() and "gemini" in m.name.lower()
+            ]
+            # Prioritás: lite (leggyorsabb) -> sima flash -> bármelyik elérhető
+            lite_models = [m for m in available if "lite" in m.name.lower()]
+            if lite_models:
+                st.session_state["working_gemini_model"] = lite_models[-1]
+            elif available:
+                st.session_state["working_gemini_model"] = available[-1]
+            else:
+                st.session_state["working_gemini_model"] = "gemini-3.5-flash-lite"
+        except Exception:
+            st.session_state["working_gemini_model"] = "gemini-3.5-flash-lite"
+
+    model_name = st.session_state["working_gemini_model"]
+
+    try:
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=0.7,
+                max_output_tokens=700
             )
-            st.session_state["working_gemini_model"] = model_name
-            return response.text
-        except Exception as e:
-            last_error = str(e)
-            continue
-
-    return f"⚠️ Egyik Gemini modell sem érhető el jelenleg. Utolsó hiba: {last_error}"
-
+        )
+        return response.text
+    except Exception as e:
+        # Ha mégis hiba lenne, töröljük a gyorsítótárazott nevet, hogy legközelebb újra keressen
+        st.session_state.pop("working_gemini_model", None)
+        return f"⚠️ Hiba történt ({model_name}): {str(e)}"
 
 def generate_author_reply(book, user_name, stance, user_comment, past_debates):
     history_text = ""
