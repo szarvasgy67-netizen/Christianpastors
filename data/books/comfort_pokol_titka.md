@@ -49,3 +49,8 @@ Comfort konkrét párbeszéd-modellt ad (az ún. *Way of the Master* módszert):
 * **Módszertani sablonosság veszélye:** Bár Comfort hangsúlyozza, hogy a Szentlélek munkájára van szükség, a módszer követői néha gépies, "kihallgatásszerű" sémává merevítik a Tízparancsolat kérdéseit, ami empátia és személyes odafordulás nélkül manipulációnak vagy ítélkezésnek tűnhet.
 * **A kegyelem vonzerejének alábecsülése:** A Szentírásban nem csak a Törvény által kiváltott félelem vezet megtérésre (pl. a tékozló fiút az Atya jósága és bősége vonzza haza – Róma 2:4: *"Isten jósága megtérésre indít téged"*). Comfort rendszere szinte kizárólag a félelem és bűntudat kapuját ismeri el hitelesnek.
 * **A hívő élet későbbi szakaszainak hiánya:** Mivel a könyv szigorúan a megtérés előtti pillanatra fókuszál, kevés útmutatást ad arra, hogyan éljen a hívő a kegyelem szabadságában a megtérés *után*, így az újszülött hívők könnyen a Törvény teljesítése alatti szorongásban ragadhatnak.
+### PELDAK
+* **Az 1982-es utcai evangélizációs kudarc (Új-Zéland):** Comfort egy fiatalembernek azt hirdette, hogy "Jézus boldoggá teszi és megoldja az életét". A fiú elmondta a megtérő imát, de két héttel később visszatért a bűnbe, és kinevette Comfortot. Ez a kudarc döbbentette rá, hogy bűnbánat és a Törvény nélkül hirdetett kegyelem csak hamis megtéréseket szül.
+* **A repülőgép és az ejtőernyő példázata:** A könyv leghíresebb illusztrációja két utasról: az egyiknek azt mondják, az ejtőernyő "kényelmesebbé teszi az utazást" (ezért az első kényelmetlenségnél ledobja), a másiknak viszont megmondják, hogy a gép le fog zuhanni (ezért élet-halál kérdéseként kapaszkodik bele).
+### PELDAK
+
