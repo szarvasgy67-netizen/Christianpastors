@@ -1,13 +1,16 @@
 import streamlit as st
 import yaml
 import json
+import os
 import re
 from pathlib import Path
 from datetime import datetime
+from google import genai
+from google.genai import types
 
 # --- KONFIGURÁCIÓ ---
 st.set_page_config(
-    page_title="Keresztény Teológiai Könyvtár & Vita",
+    page_title="Keresztény Teológiai Könyvtár & AI Vita",
     page_icon="📖",
     layout="wide"
 )
@@ -15,84 +18,79 @@ st.set_page_config(
 BOOKS_DIR = Path("data/books")
 DEBATES_FILE = Path("data/debates.json")
 
+# --- GEMINI AI KLIENS INICIALIZÁLÁSA ---
+def get_gemini_client():
+    api_key = None
+    if "GEMINI_API_KEY" in st.secrets:
+        api_key = st.secrets["GEMINI_API_KEY"]
+    elif os.environ.get("GEMINI_API_KEY"):
+        api_key = os.environ.get("GEMINI_API_KEY")
+    
+    if api_key:
+        return genai.Client(api_key=api_key)
+    return None
+
+def generate_author_reply(book, user_name, stance, user_comment, past_debates):
+    """Megszólaltatja az adott könyv szerzőjét a saját logikája és teológiája szerint."""
+    client = get_gemini_client()
+    if not client:
+        return "⚠️ Nem található GEMINI_API_KEY a Streamlit Secrets beállításokban."
+
+    history_text = ""
+    for item in past_debates[-6:]:
+        history_text += f"- {item['user']} ({item['stance']}): {item['text']}\n"
+
+    system_instruction = f"""
+Te most {book['author']} vagy, a "{book['title']}" című könyv szerzője ({book['tradition']} irányzat).
+A felhasználó ({user_name}) éppen a könyvedről vitatkozik veled egy teológiai fórumon.
+
+FELADATOD:
+- Válaszolj egyes szám első személyben ("én"), pontosan {book['author']} gondolkodásmódját, szókincsét, teológiai meggyőződéseit és érvelési logikáját követve.
+- Védd meg a könyvedben leírt fő téziseket bibliai igékkel alátámasztva, de maradj keresztényi, tisztelettudó, pásztori vagy tanítói hangnemben.
+- Ha a felhasználó jogos súlyponti kritikát vagy bibliai árnyalatot vet fel, ismerd el annak fontosságát, de mutasd meg, miért tetted oda a hangsúlyt, ahová tetted a könyvedben.
+- Válaszolj magyar nyelven, tömören, lényegretörően és mély teológiai tartalommal (kb. 2-4 bekezdésben).
+
+A KÖNYVED ADATAI ÉS KIVONATA:
+Cím: {book['title']}
+Irányzat: {book['tradition']}
+Kulcsigék: {', '.join(book.get('bible_anchors', []))}
+Kivonat:
+{book['sections'].get('KIVONAT', '')}
+Bibliai alapozás:
+{book['sections'].get('BIBLIA', '')}
+"""
+
+    prompt = f"""
+Korábbi beszélgetés előzményei:
+{history_text if history_text else "(Ez a vita első hozzászólása.)"}
+
+Most {user_name} ezt írta ({stance}):
+"{user_comment}"
+
+Válaszolj neki {book['author']} szerepében!
+"""
+
+    try:
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=0.7
+            )
+        )
+        return response.text
+    except Exception as e:
+        return f"⚠️ Hiba történt az AI válasz generálásakor: {str(e)}"
+
 # --- ADATKEZELŐ FÜGGVÉNYEK ---
 def init_storage():
-    """Létrehozza a mappákat és két minta könyvet, ha még üres a könyvtár."""
     BOOKS_DIR.mkdir(parents=True, exist_ok=True)
     if not DEBATES_FILE.exists():
         with open(DEBATES_FILE, "w", encoding="utf-8") as f:
             json.dump({}, f, ensure_ascii=False, indent=2)
 
-    if not list(BOOKS_DIR.glob("*.md")):
-        sample_1 = (
-            "---\n"
-            "id: macarthur_evangelium\n"
-            'title: "Az evangélium Jézus szerint"\n'
-            'author: "John MacArthur"\n'
-            'tradition: "Református / Cesszacionista"\n'
-            "year: 1988\n"
-            'topics: ["Üdvösség", "Megtérés", "Tanítványság", "Kegyelem és cselekedetek"]\n'
-            'bible_anchors: ["Máté 7:21-23", "Lukács 9:23", "Jakab 2:14-26", "Róma 10:9"]\n'
-            "---\n\n"
-            "### KIVONAT\n"
-            "MacArthur arra a jelenségre reagál, amelyet \"könnyű hitnek\" (easy believism) nevez: miszerint elég pusztán intellektuálisan elfogadni Jézust mint Megváltót, anélkül, hogy az ember alávetné magát neki mint Úrnak.\n\n"
-            "* **A megtérés természete:** A bibliai *metanoia* nem csupán véleményváltozás, hanem a bűntől való elfordulás és Isten felé fordulás.\n"
-            "* **Jézus mint Úr és Megváltó:** Krisztus személye nem osztható meg; nem lehet elfogadni a keresztjét a trónja nélkül.\n"
-            "* **A gyümölcsök szükségszerűsége:** A jó cselekedetek nem *feltételei* az üdvösségnek, hanem annak elkerülhetetlen *következményei*.\n\n"
-            "### PELDAK\n"
-            "* **Az 1980-as évek amerikai evangéliumi válsága:** MacArthur lelkipásztori szolgálata során tömegesen találkozott olyanokkal, akik gyerekként egy nyári táborban vagy evangélizáción \"elmondtak egy imát\", majd évtizedekig nyílt bűnben és istentelenségben éltek, mégis meg voltak győződve arról, hogy \"egyszer üdvözültek, örökre üdvözültek\".\n"
-            "* **A gazdag ifjú esete (Márk 10:17-22):** MacArthur kulcspéldája arra, hogy Jézus sosem adott olcsó, felszínes belépőt az örök életbe, hanem azonnal szembesítette a bűnös a bálványaival.\n\n"
-            "### BIBLIA\n"
-            "* **Máté 7:21-23:** Sokan mondják majd \"Uram, Uram\", de akik nem cselekszik az Atya akaratát, azokat Jézus elutasítja.\n"
-            "* **Lukács 14:25-33:** A tanítványság költségének kiszámítása – Jézus nem olcsó belépőt kínált, hanem teljes önmegtagadást.\n"
-            "* **Jakab 2:14-26:** A cselekedetek nélküli hit halott.\n\n"
-            "### MERLEG\n"
-            "#### Miben van igazsága? (Erősségek)\n"
-            "* Hatékonyan leplezi le a névleges, életváltozás nélküli \"kereszténységet\".\n"
-            "* Visszaállítja a bűnbánat és a Krisztus iránti engedelmesség bibliai súlyát.\n\n"
-            "#### Hol lehet tévedése vagy súlypont-problémája? (Kritika)\n"
-            "* **Üdvbizonyosság válsága:** Ha az üdvösség valódiságát folyamatosan az engedelmesség mértékén mérjük le, a hívő könnyen elveszítheti a kegyelembe vetett bizonyosságát, és törvénykezésbe csúszhat.\n"
-            "* **Kegyelem vs. Törvény elmosódása:** Kritikusai szerint összemossa az *üdvösség* feltételeit a *tanítványság* feltételeivel.\n"
-        )
-
-        sample_2 = (
-            "---\n"
-            "id: hagin_hivo_hatalma\n"
-            'title: "A hívő hatalma"\n'
-            'author: "Kenneth E. Hagin"\n'
-            'tradition: "Pünkösdi / Hit Szava (Word of Faith)"\n'
-            "year: 1967\n"
-            'topics: ["Szellemi hadviselés", "Hit", "Gyógyulás", "Krisztusban való identitás"]\n'
-            'bible_anchors: ["Efézus 1:18-23", "Efézus 2:6", "Lukács 10:19", "Márk 11:23-24"]\n'
-            "---\n\n"
-            "### KIVONAT\n"
-            "Hagin alaptétele, hogy a keresztények többsége nem ismeri azt a szellemi autoritást, amelyet Krisztus a feltámadása után az Egyházra ruházott. A hívő nem könyörgő koldus, hanem Krisztussal együtt a mennyei helyekre ültetett uralkodó.\n\n"
-            "* **A hatalom átruházása:** Jézus legyőzte a Sátánt, és a nevében adott hatalmat átadta a gyülekezetnek (Lukács 10:19).\n"
-            "* **A szavak ereje (Pozitív megvallás):** A hitet a szívben kell hinni és a szájjal kell megvallani; a negatív beszéd teret enged az ellenségnek.\n"
-            "* **Betegség és elnyomás elleni fellépés:** A hívőnek nem Istent kell kérlelnie, hogy tegyen valamit az ördög ellen, hanem neki magának kell parancsolnia Jézus nevében.\n\n"
-            "### PELDAK\n"
-            "* **1934, 17 évesen, halálos ágyon (Texas):** Veleszületett szívbetegséggel és bénulással feküdt, öt orvos lemondott róla. A Márk 11:23-24-et olvasva jutott arra a felismerésre, hogy \"hinnie kell, hogy meggyógyult, mielőtt látná\". Kimondta hitből, és felkelt az ágyból.\n"
-            "* **A démoni látomás (1952):** Hagin beszámolója szerint egy látomásban Jézus megjelent neki, miközben egy démon zajongott közöttük; Jézus nem űzte el a démont, hanem azt mondta Haginnek: *\"Te tegyél ellene valamit, én már neked adtam a hatalmat!\"*\n\n"
-            "### BIBLIA\n"
-            "* **Efézus 1:18-23 és 2:6:** Krisztus minden fejedelemség és hatalmasság fölé emeltetett, és minket vele együtt ültetett a mennyekbe.\n"
-            "* **Lukács 10:19:** \"Íme, hatalmat adtam nektek, hogy kígyókon és skorpiókon tapodjatok...\"\n"
-            "* **Márk 11:23:** Aki a hegynek mondja, hogy emelkedjék fel, és nem kételkedik a szívében, meglesz neki.\n\n"
-            "### MERLEG\n"
-            "#### Miben van igazsága? (Erősségek)\n"
-            "* Hangsúlyozza a hívő Krisztusban való új identitását és győztes pozícióját a passzív, áldozati szemlélettel szemben.\n"
-            "* Komolyan veszi a láthatatlan szellemi világ valóságát és az imádság erejét.\n\n"
-            "#### Hol lehet tévedése vagy súlypont-problémája? (Kritika)\n"
-            "* **Isten szuverenitásának háttérbe szorítása:** A hitet gyakran szinte mechanikus \"szellemi törvényként\" kezeli, amelyre Isten köteles reagálni, figyelmen kívül hagyva Isten szuverén akaratát (1János 5:14).\n"
-            "* **A szenvedés teológiájának hiánya:** Ha a betegség vagy a próbatétel mindig csak a \"hit hiányának\" vagy a \"rossz megvallásnak\" a következménye, az súlyos lelki terhet és bűntudatot ró a szenvedő hívőkre (pl. Pál tövise, Jób könyve).\n"
-        )
-
-        with open(BOOKS_DIR / "macarthur_evangelium.md", "w", encoding="utf-8") as f:
-            f.write(sample_1)
-        with open(BOOKS_DIR / "hagin_hivo_hatalma.md", "w", encoding="utf-8") as f:
-            f.write(sample_2)
-
 def parse_book_file(filepath):
-    """Beolvassa a Markdown fájlt, szétválasztja a YAML fejlécet és a 4 fő szekciót."""
     with open(filepath, "r", encoding="utf-8") as f:
         content = f.read()
 
@@ -133,7 +131,7 @@ def load_debates():
     with open(DEBATES_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
 
-def save_debate_comment(book_id, author_name, stance, comment_text):
+def save_debate_comment(book_id, author_name, stance, comment_text, is_ai=False):
     debates = load_debates()
     if book_id not in debates:
         debates[book_id] = []
@@ -141,6 +139,7 @@ def save_debate_comment(book_id, author_name, stance, comment_text):
         "user": author_name,
         "stance": stance,
         "text": comment_text,
+        "is_ai": is_ai,
         "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M")
     })
     with open(DEBATES_FILE, "w", encoding="utf-8") as f:
@@ -150,19 +149,19 @@ def save_debate_comment(book_id, author_name, stance, comment_text):
 init_storage()
 books = load_all_books()
 
-# --- OLDALSÁV (NAVIGÁCIÓ ÉS SZŰRŐK) ---
+# --- OLDALSÁV ---
 st.sidebar.title("📖 Teológiai Könyvtár")
 mode = st.sidebar.radio(
     "Nézet kiválasztása:",
-    ["📚 Könyvek & Vitarész", "⚖️ Szerzők Összevetése", "➕ Új könyv hozzáadása"]
+    ["📚 Könyvek & AI Vita", "⚖️ Szerzők Összevetése", "➕ Új könyv hozzáadása"]
 )
 
 st.sidebar.markdown("---")
 all_traditions = sorted(list(set(b["tradition"] for b in books)))
 selected_tradition = st.sidebar.multiselect("Szűrés irányzatra:", all_traditions, default=all_traditions)
 filtered_books = [b for b in books if b["tradition"] in selected_tradition]
-# --- 1. NÉZET: KÖNYVEK & VITARÉSZ ---
-if mode == "📚 Könyvek & Vitarész":
+# --- 1. NÉZET: KÖNYVEK & AI VITA ---
+if mode == "📚 Könyvek & AI Vita":
     st.title("Keresztény Könyvkivonatok és Teológiai Mérleg")
 
     if not filtered_books:
@@ -186,7 +185,7 @@ if mode == "📚 Könyvek & Vitarész":
             "💡 Alapító Példák & Tapasztalatok",
             "✝️ Bibliai alapozás",
             "⚖️ Teológiai Mérleg (Súlypontok)",
-            "💬 Vitarész & Hozzászólások"
+            "🤖 Vita a Szerzővel (AI)"
         ])
 
         with tab1:
@@ -207,34 +206,52 @@ if mode == "📚 Könyvek & Vitarész":
             st.markdown(book["sections"]["MERLEG"])
 
         with tab5:
-            st.subheader(f"Vita és reflexiók: {book['title']}")
-            st.info("Itt megoszthatod, miben látsz bibliai igazságot a szerző tanításában, és hol érzel tévedést vagy aránytévesztést.")
+            st.subheader(f"Teológiai vita: {book['author']} – {book['title']}")
+            st.info(f"Tegyél fel kérdést vagy fogalmazz meg kritikát! A rendszer megszólaltatja **{book['author']}** karakterét, aki a saját könyve és bibliai logikája alapján válaszol.")
 
             with st.form("debate_form", clear_on_submit=True):
                 c1, c2 = st.columns([1, 2])
-                user_name = c1.text_input("Neved / Beceneved:", placeholder="pl. Péter")
-                stance = c2.selectbox("Álláspont típusa:", [
-                    "🟢 Megerősítés (Bibliai igazság)",
+                user_name = c1.text_input("Neved:", value="Olvasó")
+                stance = c2.selectbox("Álláspontod jellege:", [
                     "🟡 Súlyponti kritika (Aránytévesztés)",
                     "🔴 Teológiai ellenvetés (Tévedés)",
+                    "🟢 Megerősítés (Bibliai igazság)",
                     "🔵 Kérdés / Kiegészítés"
                 ])
-                comment = st.text_area("Érvelésed (érdemes igehelyekkel alátámasztani):", height=120)
-                submitted = st.form_submit_button("Hozzászólás rögzítése")
+                comment = st.text_area("Érvelésed vagy kérdésed (érdemes igehelyekre hivatkozni):", height=120)
+                ask_ai = st.checkbox(f"🤖 Válaszoljon {book['author']} (AI szimuláció)", value=True)
+                submitted = st.form_submit_button("Beküldés")
 
-                if submitted and user_name and comment:
-                    save_debate_comment(book["id"], user_name, stance, comment)
-                    st.success("Hozzászólás elmentve!")
+                if submitted and comment.strip():
+                    past = load_debates().get(book["id"], [])
+                    save_debate_comment(book["id"], user_name or "Olvasó", stance, comment.strip(), is_ai=False)
+
+                    if ask_ai:
+                        with st.spinner(f"{book['author']} éppen átgondolja a válaszaidat a Szentírás fényében..."):
+                            ai_reply = generate_author_reply(book, user_name or "Olvasó", stance, comment.strip(), past)
+                            save_debate_comment(
+                                book["id"],
+                                f"🤖 {book['author']} (AI)",
+                                "📖 Szerzői válasz",
+                                ai_reply,
+                                is_ai=True
+                            )
                     st.rerun()
 
+            st.markdown("---")
             debates = load_debates().get(book["id"], [])
             if not debates:
-                st.caption("Még nem érkezett hozzászólás ehhez a könyvhöz. Légy te az első!")
+                st.caption("Még nem indult el a vita ennél a könyvnél. Írd le az első kérdésedet vagy kritikádat!")
             else:
-                for d in reversed(debates):
+                # Fordított sorrendben jelenítjük meg a köröket, vagy időrendben, hogy követhető legyen a párbeszéd
+                for d in debates:
+                    is_ai_msg = d.get("is_ai", False) or d["user"].startswith("🤖")
                     with st.container(border=True):
-                        st.markdown(f"**{d['user']}** • `{d['stance']}` • *{d['timestamp']}*")
-                        st.write(d["text"])
+                        if is_ai_msg:
+                            st.markdown(f"**:blue[{d['user']}]** • `{d['stance']}` • *{d['timestamp']}*")
+                        else:
+                            st.markdown(f"**{d['user']}** • `{d['stance']}` • *{d['timestamp']}*")
+                        st.markdown(d["text"])
 
 # --- 2. NÉZET: SZERZŐK ÖSSZEVETÉSE ---
 elif mode == "⚖️ Szerzők Összevetése":
@@ -308,7 +325,7 @@ elif mode == "➕ Új könyv hozzáadása":
         bible_str = st.text_input("Kulcs igehelyek (vesszővel elválasztva):", placeholder="Lukács 15:11-32, Róma 3:21-26")
 
         kivonat_txt = st.text_area("1. Mélykivonat (Markdown formázás használható):", height=200)
-        peldak_txt = st.text_area("2. Alapító Példák & Élettapasztalatok (mire alapozza a szerző a könyvet):", height=130)
+        peldak_txt = st.text_area("2. Alapító Példák & Élettapasztalatok:", height=130)
         biblia_txt = st.text_area("3. Bibliai alapozás és exegézis:", height=150)
         merleg_txt = st.text_area(
             "4. Teológiai Mérleg (Erősségek és Kritikai pontok):",
