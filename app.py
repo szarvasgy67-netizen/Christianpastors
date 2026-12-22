@@ -263,6 +263,12 @@ if mode == "📚 Könyvek & AI Vita":
                         else:
                             st.markdown(f"**{d['user']}** • `{d['stance']}` • *{d['timestamp']}*")
                         st.markdown(d["text"])
+                if st.button("🗑️ Vita törlése (Újrakezdés)", key=f"clear_{book['id']}"):
+                    all_debates = load_debates()
+                    all_debates[book["id"]] = []
+                    with open(DEBATES_FILE, "w", encoding="utf-8") as f:
+                        json.dump(all_debates, f, ensure_ascii=False, indent=2)
+                    st.rerun()
 
 # --- 2. NÉZET: SZERZŐK ÖSSZEVETÉSE ---
 elif mode == "⚖️ Szerzők Összevetése":
