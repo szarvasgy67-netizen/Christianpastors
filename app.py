@@ -85,7 +85,6 @@ def get_gemini_client():
     elif os.environ.get("GEMINI_API_KEY"):
         api_key = os.environ.get("GEMINI_API_KEY")
     return genai.Client(api_key=api_key) if api_key else None
-
 def call_gemini_custom(system_instruction, prompt, max_tokens=1500, temperature=0.7):
     client = get_gemini_client()
     if not client:
@@ -96,17 +95,23 @@ def call_gemini_custom(system_instruction, prompt, max_tokens=1500, temperature=
             available = [
                 m.name.replace("models/", "")
                 for m in client.models.list()
-                if "flash" in m.name.lower() and "gemini" in m.name.lower()
+                if "gemini" in m.name.lower()
+                and not any(old in m.name.lower() for old in ["1.5", "2.0", "2.5", "3.0", "3.1", "3.6", "3.7", "tts", "live", "image", "embedding"])
             ]
-            lite_models = [m for m in available if "lite" in m.name.lower()]
-            if lite_models:
-                st.session_state["working_gemini_model"] = lite_models[-1]
+            preferred_order = [
+                "gemini-3.8-flash",
+                "gemini-4-hydrogen",
+                "gemini-3.5-flash-lite"
+            ]
+            chosen = next((m for m in preferred_order if m in available), None)
+            if chosen:
+                st.session_state["working_gemini_model"] = chosen
             elif available:
-                st.session_state["working_gemini_model"] = available[-1]
+                st.session_state["working_gemini_model"] = sorted(available)[-1]
             else:
-                st.session_state["working_gemini_model"] = "gemini-2.5-flash"
+                st.session_state["working_gemini_model"] = "gemini-3.8-flash"
         except Exception:
-            st.session_state["working_gemini_model"] = "gemini-2.5-flash"
+            st.session_state["working_gemini_model"] = "gemini-3.8-flash"
 
     model_name = st.session_state["working_gemini_model"]
 
