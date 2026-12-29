@@ -19,7 +19,7 @@ st.set_page_config(
 BOOKS_DIR = Path("data/books")
 DEBATES_FILE = Path("data/debates.json")
 
-# --- PDF GENERÁLÓ (MAGYAR ÉKEZETEKKEZ) ---
+# --- PDF GENERÁLÓ (MAGYAR ÉKEZETEKKEL) ---
 def create_debate_pdf(title, subtitle, messages):
     """Létrehoz egy letölthető PDF fájlt a vitafolyamból."""
     pdf = FPDF()
@@ -77,8 +77,7 @@ def create_debate_pdf(title, subtitle, messages):
     return bytes(pdf.output())
 
 
-# --- GEMINI AI KLIENS ÉS GYORSÍTOTT HÍVÁS ---
-
+# --- GEMINI AI KLIENS ÉS HÍVÁSOK ---
 def get_gemini_client():
     api_key = None
     if "GEMINI_API_KEY" in st.secrets:
@@ -86,12 +85,12 @@ def get_gemini_client():
     elif os.environ.get("GEMINI_API_KEY"):
         api_key = os.environ.get("GEMINI_API_KEY")
     return genai.Client(api_key=api_key) if api_key else None
-def call_gemini_fast(system_instruction, prompt):
+
+def call_gemini_custom(system_instruction, prompt, max_tokens=1500, temperature=0.7):
     client = get_gemini_client()
     if not client:
         return "⚠️ Nem található GEMINI_API_KEY a Streamlit Secrets beállításokban."
 
-    # Automatikusan megkeressük az API kulcsodhoz elérhető leggyorsabb Flash modellt
     if "working_gemini_model" not in st.session_state:
         try:
             available = [
@@ -99,16 +98,15 @@ def call_gemini_fast(system_instruction, prompt):
                 for m in client.models.list()
                 if "flash" in m.name.lower() and "gemini" in m.name.lower()
             ]
-            # Prioritás: lite (leggyorsabb) -> sima flash -> bármelyik elérhető
             lite_models = [m for m in available if "lite" in m.name.lower()]
             if lite_models:
                 st.session_state["working_gemini_model"] = lite_models[-1]
             elif available:
                 st.session_state["working_gemini_model"] = available[-1]
             else:
-                st.session_state["working_gemini_model"] = "gemini-3.5-flash-lite"
+                st.session_state["working_gemini_model"] = "gemini-2.5-flash"
         except Exception:
-            st.session_state["working_gemini_model"] = "gemini-3.5-flash-lite"
+            st.session_state["working_gemini_model"] = "gemini-2.5-flash"
 
     model_name = st.session_state["working_gemini_model"]
 
@@ -118,15 +116,17 @@ def call_gemini_fast(system_instruction, prompt):
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=system_instruction,
-                temperature=0.7,
-                max_output_tokens=700
+                temperature=temperature,
+                max_output_tokens=max_tokens
             )
         )
         return response.text
     except Exception as e:
-        # Ha mégis hiba lenne, töröljük a gyorsítótárazott nevet, hogy legközelebb újra keressen
         st.session_state.pop("working_gemini_model", None)
         return f"⚠️ Hiba történt ({model_name}): {str(e)}"
+
+def call_gemini_fast(system_instruction, prompt):
+    return call_gemini_custom(system_instruction, prompt, max_tokens=1300, temperature=0.7)
 
 def generate_author_reply(book, user_name, stance, user_comment, past_debates):
     history_text = ""
@@ -146,7 +146,9 @@ FELADATOD:
 A KÖNYVED ADATAI:
 Cím: {book['title']} | Irányzat: {book['tradition']}
 Kulcsigék: {', '.join(book.get('bible_anchors', []))}
-Kivonat: {book['sections'].get('KIVONAT', '')[:2500]}
+Mélykivonat: {book['sections'].get('KIVONAT', '')[:6000]}
+Bibliai alapozás: {book['sections'].get('BIBLIA', '')[:2000]}
+Kritikai szempontok (amelyekre készülj fel, ha felhozzák): {book['sections'].get('MERLEG', '')[:2500]}
 """
     prompt = f"""
 Korábbi beszélgetés előzményei:
@@ -171,13 +173,14 @@ Egy nyilvános teológiai kerekasztal-beszélgetésen veszel részt, ahol a besz
 
 FELADATOD:
 - Szólalj meg egyes szám első személyben ("én"), pontosan {speaker_book['author']} teológiai logikájával, stílusával és bibliai érveivel.
-- Ha {opponent_book['author']} már megszólalt előtted, reagálj közvetlenül az ő állításaira és igemagyarázatára (nevezzük nevén, ahol egyetértesz vele, erősítsd meg, ahol pedig tévedést vagy súlyponti eltolódást látsz nála, ott bibliai igékkel szembesítsd!).
+- Ha {opponent_book['author']} már megszólalt előtted, reagálj közvetlenül az ő állításaira és igemagyarázatára (nevezd nevén, ahol egyetértesz vele, erősítsd meg, ahol pedig tévedést vagy súlyponti eltolódást látsz nála, ott bibliai igékkel szembesítsd!).
 - Maradj testvéri, méltóságteljes, de teológiailag határozott és éles.
 - Válaszolj magyarul, 2-3 tömör, ütős bekezdésben.
 
 SAJÁT KÖNYVED HÁTTERE:
 Kulcsigék: {', '.join(speaker_book.get('bible_anchors', []))}
-Kivonat: {speaker_book['sections'].get('KIVONAT', '')[:2000]}
+Mélykivonat: {speaker_book['sections'].get('KIVONAT', '')[:5000]}
+Bibliai alapozás: {speaker_book['sections'].get('BIBLIA', '')[:1500]}
 """
     prompt = f"""
 A kerekasztal-vita témája / kérdése: "{topic}"
@@ -188,6 +191,90 @@ Eddigi beszélgetés:
 Most te következel, {speaker_book['author']}!
 """
     return call_gemini_fast(system_instruction, prompt)
+
+def generate_structured_book_analysis(author, title, tradition, existing_kivonat=""):
+    """Kétlépcsős AI elemzés: 1. Mélykivonat felépítése -> 2. Metaadatok, Példák, Biblia és Mérleg levezetése."""
+    sys_step1 = """
+Te egy felkészült teológus, egyháztörténész és könyvelemző vagy. 
+A feladatod egy keresztény teológiai mű rendkívül alapos, érvelésközpontú MÉLYKIVONATÁNAK megírása magyar nyelven.
+NE csak tartalomjegyzék-szerű összefoglalót írj! Mutasd be a szerző logikai ívét, módszertanát és teológiai mélységét, hogy az olvasó valóban megértse, mitől erős a könyv, és hol rejtőznek benne dogmatikai feszültségek.
+
+KÖTELEZŐ FELÉPÍTÉS (Markdown):
+#### 0. Módszertani alapvetés és kiindulópont
+- Mi a könyv központi tézise, milyen szellemi/teológiai problémára válaszol, és milyen "szemüvegen" keresztül vizsgálja a témát a szerző?
+
+#### 1-4. A mű fő gondolati egységei és érvmenete (fejezetenként/témakörönként)
+- Minden egységnél mutasd be: (a) a kiinduló tévhitet/problémát, (b) a szerző lépésről lépésre felépített logikai/bibliai bizonyítását, (c) a kulcsfogalmak pontos definícióját, és (d) ha van olyan állítás, amely felekezeti/dogmatikai vitát vált ki, azt pontosan idézd vagy foglald össze!
+"""
+    prompt_step1 = f"""
+Szerző: {author}
+Könyv címe: {title}
+Teológiai irányzat: {tradition}
+{f"Meglévő vázlat (építs rá, tartsd meg az értékeit, de mélyítsd el az érvelési ívet és a vitapontok alapjait): {existing_kivonat}" if existing_kivonat.strip() else ""}
+
+Készítsd el a részletes, kb. 900-1300 szavas MÉLYKIVONATOT!
+"""
+    kivonat = call_gemini_custom(sys_step1, prompt_step1, max_tokens=3500, temperature=0.5)
+
+    sys_step2 = """
+Te egy objektív, több felekezeti nézőpontot (klasszikus református, evangéliumi, karizmatikus, anglikán) ismerő teológiai kritikus vagy.
+Az alábbi MÉLYKIVONAT alapján készítsd el a könyv metaadatait és a többi szekcióját.
+KRITIKUS SZABÁLY: A "Teológiai Mérleg" minden egyes erőssége és kritikája KÖZVETLENÜL legyen levezethető a Mélykivonatban szereplő érvekből és állításokból! Ne hozz fel olyan kritikát, aminek az alapja nincs benne a kivonatban.
+
+Válaszolj pontosan az alábbi elválasztó címkékkel:
+
+===TOPICS===
+(4-6 fő teológiai témakör vesszővel elválasztva, pl.: Kegyelem, Megigazulás, Szentháromság)
+
+===BIBLE_ANCHORS===
+(5-7 kulcs igeszakasz vesszővel elválasztva, pl.: Róma 3:21-26, János 1:1-14)
+
+===PELDAK===
+(A szerző híres analógiái, hasonlatai, életrajzi tapasztalatai vagy történelmi példái a könyvből - bullet pointokban)
+
+===BIBLIA===
+(Hogyan használja a szerző a Szentírást? Főbb igeszakaszok és exegézisük elemzése)
+
+===MERLEG===
+#### Miben van igazsága? (Erősségek)
+* **Erősség címe:** Részletes indoklás a mélykivonat érveire hivatkozva.
+
+#### Hol lehet tévedése vagy súlypont-problémája? (Kritika)
+* **Kritikai pont címe:** Részletes dogmatikai/bibliai kritika (megnevezve, melyik teológiai irányzatból érkezik az ellenvetés, és konkrét igehelyekkel alátámasztva).
+"""
+    prompt_step2 = f"""
+Szerző: {author} | Cím: {title} | Irányzat: {tradition}
+
+AZ ELKÉSZÜLT MÉLYKIVONAT:
+{kivonat}
+
+Most generáld le a ===TOPICS===, ===BIBLE_ANCHORS===, ===PELDAK===, ===BIBLIA=== és ===MERLEG=== szekciókat!
+"""
+    step2_raw = call_gemini_custom(sys_step2, prompt_step2, max_tokens=2800, temperature=0.5)
+
+    def extract_tag(text, start_tag, next_tags):
+        if start_tag not in text:
+            return ""
+        sub = text.split(start_tag, 1)[1]
+        for nt in next_tags:
+            if nt in sub:
+                sub = sub.split(nt, 1)[0]
+        return sub.strip()
+
+    topics = extract_tag(step2_raw, "===TOPICS===", ["===BIBLE_ANCHORS===", "===PELDAK==="])
+    anchors = extract_tag(step2_raw, "===BIBLE_ANCHORS===", ["===PELDAK===", "===BIBLIA==="])
+    peldak = extract_tag(step2_raw, "===PELDAK===", ["===BIBLIA===", "===MERLEG==="])
+    biblia = extract_tag(step2_raw, "===BIBLIA===", ["===MERLEG==="])
+    merleg = extract_tag(step2_raw, "===MERLEG===", [])
+
+    return {
+        "topics": topics,
+        "bible_anchors": anchors,
+        "kivonat": kivonat.strip(),
+        "peldak": peldak,
+        "biblia": biblia,
+        "merleg": merleg
+    }
 # --- ADATKEZELŐ FÜGGVÉNYEK ---
 def init_storage():
     BOOKS_DIR.mkdir(parents=True, exist_ok=True)
@@ -222,7 +309,40 @@ def parse_book_file(filepath):
             sections[current_sec] += line + "\n"
 
     meta["sections"] = sections
+    meta["filepath"] = str(filepath)
     return meta
+
+def save_book_markdown(clean_id, title, author, tradition, year, topics_list, bible_list, kivonat_txt, peldak_txt, biblia_txt, merleg_txt):
+    """Elmenti vagy felülírja a könyv .md fájlját egységes YAML + Markdown formátumban."""
+    sep = "---"
+    md_lines = [
+        sep,
+        f"id: {clean_id}",
+        f'title: "{title}"',
+        f'author: "{author}"',
+        f'tradition: "{tradition}"',
+        f"year: {int(year)}",
+        f"topics: {json.dumps(topics_list, ensure_ascii=False)}",
+        f"bible_anchors: {json.dumps(bible_list, ensure_ascii=False)}",
+        sep,
+        "",
+        "### KIVONAT",
+        kivonat_txt.strip(),
+        "",
+        "### PELDAK",
+        peldak_txt.strip(),
+        "",
+        "### BIBLIA",
+        biblia_txt.strip(),
+        "",
+        "### MERLEG",
+        merleg_txt.strip(),
+        ""
+    ]
+    target_path = BOOKS_DIR / f"{clean_id}.md"
+    with open(target_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(md_lines))
+    return target_path
 
 def load_all_books():
     books = []
@@ -263,7 +383,7 @@ mode = st.sidebar.radio(
         "🎙️ Kerekasztal-vita (2 Szerző)",
         "🔍 Téma- és Igehely-kereső",
         "⚖️ Szerzők Összevetése",
-        "➕ Új könyv hozzáadása"
+        "➕ Új könyv / AI Mélyítés"
     ]
 )
 
@@ -271,7 +391,6 @@ st.sidebar.markdown("---")
 all_traditions = sorted(list(set(b["tradition"] for b in books)))
 selected_tradition = st.sidebar.multiselect("Szűrés irányzatra:", all_traditions, default=all_traditions)
 filtered_books = [b for b in books if b["tradition"] in selected_tradition]
-
 # --- 1. NÉZET: KÖNYVEK & AI VITA (CHAT + PDF) ---
 if mode == "📚 Könyvek & AI Vita":
     st.title("Keresztény Könyvkivonatok és Teológiai Mérleg")
@@ -301,7 +420,19 @@ if mode == "📚 Könyvek & AI Vita":
         ])
 
         with tab1:
-            st.markdown(book["sections"]["KIVONAT"])
+            kivonat_raw = book["sections"]["KIVONAT"].strip()
+            if "#### " in kivonat_raw:
+                blocks = kivonat_raw.split("#### ")
+                if blocks[0].strip():
+                    st.markdown(blocks[0].strip())
+                for idx, block in enumerate(blocks[1:]):
+                    lines = block.splitlines()
+                    sec_title = lines[0].strip()
+                    sec_body = "\n".join(lines[1:]).strip()
+                    with st.expander(f"📖 {sec_title}", expanded=(idx == 0)):
+                        st.markdown(sec_body)
+            else:
+                st.markdown(kivonat_raw)
 
         with tab2:
             peldak = book["sections"].get("PELDAK", "").strip()
@@ -455,7 +586,6 @@ elif mode == "🎙️ Kerekasztal-vita (2 Szerző)":
 
         st.markdown("---")
 
-        # Kerekasztal beszélgetés megjelenítése
         if st.session_state["rt_history"]:
             st.subheader(f"Téma: {st.session_state['rt_topic_saved']}")
             for idx, msg in enumerate(st.session_state["rt_history"]):
@@ -464,7 +594,6 @@ elif mode == "🎙️ Kerekasztal-vita (2 Szerző)":
                     st.markdown(f"**:{color}[{msg['user']}]** • `{msg['stance']}` • *{msg['timestamp']}*")
                     st.markdown(msg["text"])
 
-            # Moderátori közbeszólás
             with st.form("moderator_form", clear_on_submit=True):
                 mod_input = st.text_input("Moderátori közbeszólás / új szempont bedobása a két szerzőnek:")
                 if st.form_submit_button("Közbeszólás rögzítése"):
@@ -478,7 +607,6 @@ elif mode == "🎙️ Kerekasztal-vita (2 Szerző)":
                         })
                         st.rerun()
 
-            # PDF letöltés a kerekasztal vitához
             rt_pdf = create_debate_pdf(
                 f"Kerekasztal-vita: {b1['author']} vs. {b2['author']}",
                 f"Téma: {st.session_state['rt_topic_saved']} | Dátum: {datetime.now().strftime('%Y-%m-%d')}",
@@ -501,29 +629,49 @@ elif mode == "🔍 Téma- és Igehely-kereső":
     if query.strip():
         q = query.strip().lower()
         matches = []
+        sec_labels = {
+            "KIVONAT": "📝 Mélykivonat",
+            "PELDAK": "💡 Példák",
+            "BIBLIA": "✝️ Bibliai alapozás",
+            "MERLEG": "⚖️ Teológiai Mérleg"
+        }
+
         for b in books:
-            searchable = (
+            found_in = []
+            snippet = ""
+            meta_blob = (
                 b["title"].lower() + " " +
                 b["author"].lower() + " " +
                 " ".join(b.get("topics", [])).lower() + " " +
-                " ".join(b.get("bible_anchors", [])).lower() + " " +
-                b["sections"]["KIVONAT"].lower() + " " +
-                b["sections"]["BIBLIA"].lower() + " " +
-                b["sections"]["MERLEG"].lower()
+                " ".join(b.get("bible_anchors", [])).lower()
             )
-            if q in searchable:
-                matches.append(b)
+            if q in meta_blob:
+                found_in.append("🏷️ Metaadatok / Kulcsigék")
+
+            for key, label in sec_labels.items():
+                sec_text = b["sections"].get(key, "")
+                pos = sec_text.lower().find(q)
+                if pos != -1:
+                    found_in.append(label)
+                    if not snippet:
+                        start = max(0, pos - 120)
+                        end = min(len(sec_text), pos + 220)
+                        snippet = "..." + sec_text[start:end].replace("\n", " ").strip() + "..."
+
+            if found_in:
+                matches.append((b, found_in, snippet))
 
         st.subheader(f"Találatok száma: {len(matches)} könyv")
         if not matches:
             st.info("Nincs találat erre a kifejezésre. Próbálj rövidebb szótövet (pl. `Róma` vagy `bűn`).")
         else:
-            for b in matches:
+            for b, found_in, snippet in matches:
                 with st.expander(f"📖 {b['author']}: {b['title']} ({b['tradition']})", expanded=True):
+                    st.markdown("**Találati helyek:** " + " • ".join(found_in))
+                    if snippet:
+                        st.info(f"**Szövegkörnyezet:** {snippet}")
                     st.markdown("**Témák:** " + ", ".join([f"`{t}`" for t in b.get("topics", [])]))
                     st.markdown("**Kulcsigék:** " + ", ".join([f"*{v}*" for v in b.get("bible_anchors", [])]))
-                    st.markdown("#### Teológiai Mérleg kivonata:")
-                    st.markdown(b["sections"]["MERLEG"])
 
 # --- 4. NÉZET: SZERZŐK ÖSSZEVETÉSE ---
 elif mode == "⚖️ Szerzők Összevetése":
@@ -578,71 +726,156 @@ elif mode == "⚖️ Szerzők Összevetése":
             content_r = right_book["sections"].get(sec_key, "").strip()
             st.markdown(content_r if content_r else "*Nincs rögzített adat ebben a szekcióban.*")
 
-# --- 5. NÉZET: ÚJ KÖNYV HOZZÁADÁSA FELÜLETRŐL ---
-elif mode == "➕ Új könyv hozzáadása":
-    st.title("Új könyvkivonat létrehozása")
-    st.write("Itt közvetlenül létrehozhatsz egy új `.md` fájlt a `data/books/` mappában, amelyet aztán GitHubra is feltölthetsz.")
+# --- 5. NÉZET: ÚJ KÖNYV HOZZÁADÁSA ÉS MEGLÉVŐ KÖNYV AI MÉLYÍTÉSE ---
+elif mode == "➕ Új könyv / AI Mélyítés":
+    st.title("➕ Új könyv létrehozása vagy Meglévő könyv AI mélyítése")
+    st.write("Generálj egy új könyvet 1 kattintással, vagy válassz ki egy meglévő `.md` fájlt, hogy elmélyítsd a kivonatát és összehangold a Teológiai Mérleggel.")
 
-    with st.form("new_book_form"):
-        c1, c2 = st.columns(2)
-        file_id = c1.text_input("Fájl azonosító (ékezet nélkül, pl. keller_tekozlo_isten):")
-        author = c2.text_input("Szerző neve (pl. Tim Keller):")
+    action_type = st.radio(
+        "Művelet kiválasztása:",
+        ["🔄 Meglévő könyv AI mélyítése / szerkesztése", "🆕 Új könyv hozzáadása"],
+        horizontal=True
+    )
 
-        c3, c4, c5 = st.columns([2, 2, 1])
-        title = c3.text_input("Könyv címe:")
-        tradition = c4.text_input("Teológiai irányzat (pl. Református / Presbiteriánus):")
-        year = c5.number_input("Megjelenés éve:", min_value=100, max_value=2030, value=2000)
+    # Session state inicializálása az űrlap mezőihez
+    form_keys = [
+        "ed_file_id", "ed_author", "ed_title", "ed_tradition", "ed_year",
+        "ed_topics", "ed_bible", "ed_kivonat", "ed_peldak", "ed_biblia_sec", "ed_merleg"
+    ]
+    for k in form_keys:
+        if k not in st.session_state:
+            st.session_state[k] = 2000 if k == "ed_year" else ""
 
-        topics_str = st.text_input("Témakörök (vesszővel elválasztva):", placeholder="Kegyelem, Vallásosság, Megtérés")
-        bible_str = st.text_input("Kulcs igehelyek (vesszővel elválasztva):", placeholder="Lukács 15:11-32, Róma 3:21-26")
+    if action_type == "🔄 Meglévő könyv AI mélyítése / szerkesztése":
+        if not books:
+            st.warning("Még nincs könyv az adatbázisban.")
+        else:
+            book_map = {f"{b['author']}: {b['title']} ({b['id']}.md)": b for b in books}
+            sel_edit_label = st.selectbox("Válassz könyvet a betöltéshez:", list(book_map.keys()))
+            sel_book = book_map[sel_edit_label]
 
-        kivonat_txt = st.text_area("1. Mélykivonat (Markdown formázás használható):", height=200)
-        peldak_txt = st.text_area("2. Alapító Példák & Élettapasztalatok:", height=130)
-        biblia_txt = st.text_area("3. Bibliai alapozás és exegézis:", height=150)
-        merleg_txt = st.text_area(
-            "4. Teológiai Mérleg (Erősségek és Kritikai pontok):",
-            height=180,
-            value="#### Miben van igazsága? (Erősségek)\n* \n\n#### Hol lehet tévedése vagy súlypont-problémája? (Kritika)\n* "
-        )
+            if st.button("📥 Kiválasztott könyv adatainak betöltése szerkesztésre"):
+                st.session_state["ed_file_id"] = sel_book["id"]
+                st.session_state["ed_author"] = sel_book["author"]
+                st.session_state["ed_title"] = sel_book["title"]
+                st.session_state["ed_tradition"] = sel_book["tradition"]
+                st.session_state["ed_year"] = int(sel_book.get("year", 2000))
+                st.session_state["ed_topics"] = ", ".join(sel_book.get("topics", []))
+                st.session_state["ed_bible"] = ", ".join(sel_book.get("bible_anchors", []))
+                st.session_state["ed_kivonat"] = sel_book["sections"].get("KIVONAT", "")
+                st.session_state["ed_peldak"] = sel_book["sections"].get("PELDAK", "")
+                st.session_state["ed_biblia_sec"] = sel_book["sections"].get("BIBLIA", "")
+                st.session_state["ed_merleg"] = sel_book["sections"].get("MERLEG", "")
+                st.rerun()
+    else:
+        if st.button("🧹 Űrlap alaphelyzetbe állítása (Új könyvhöz)"):
+            for k in form_keys:
+                st.session_state[k] = 2000 if k == "ed_year" else ""
+            st.session_state["ed_merleg"] = "#### Miben van igazsága? (Erősségek)\n* \n\n#### Hol lehet tévedése vagy súlypont-problémája? (Kritika)\n* "
+            st.rerun()
 
-        save_btn = st.form_submit_button("Könyv mentése a könyvtárba")
+    st.markdown("---")
+    st.subheader("1. Lépés: Alapadatok és AI Generálás / Mélyítés")
+
+    c1, c2 = st.columns(2)
+    st.session_state["ed_file_id"] = c1.text_input(
+        "Fájl azonosító (ékezet nélkül, pl. lewis_kereszteny_vagyok):",
+        value=st.session_state["ed_file_id"]
+    )
+    st.session_state["ed_author"] = c2.text_input(
+        "Szerző neve (pl. C.S. Lewis):",
+        value=st.session_state["ed_author"]
+    )
+
+    c3, c4, c5 = st.columns([2, 2, 1])
+    st.session_state["ed_title"] = c3.text_input(
+        "Könyv címe:",
+        value=st.session_state["ed_title"]
+    )
+    st.session_state["ed_tradition"] = c4.text_input(
+        "Teológiai irányzat (pl. Anglikán / Klasszikus Apologetika):",
+        value=st.session_state["ed_tradition"]
+    )
+    st.session_state["ed_year"] = c5.number_input(
+        "Megjelenés éve:",
+        min_value=100,
+        max_value=2030,
+        value=int(st.session_state["ed_year"] or 2000)
+    )
+
+    if st.button("✨ AI Mélykivonat & Mérleg generálása (2 lépcsős teológiai elemzés)", type="primary"):
+        if not st.session_state["ed_author"].strip() or not st.session_state["ed_title"].strip():
+            st.error("Előbb add meg a Szerző nevét és a Könyv címét!")
+        else:
+            with st.spinner("1/2: Részletes, érvelésközpontú Mélykivonat felépítése... → 2/2: Teológiai Mérleg és Bibliai alapozás levezetése... (kb. 15-25 mp)"):
+                res = generate_structured_book_analysis(
+                    author=st.session_state["ed_author"].strip(),
+                    title=st.session_state["ed_title"].strip(),
+                    tradition=st.session_state["ed_tradition"].strip() or "Klasszikus Keresztény",
+                    existing_kivonat=st.session_state["ed_kivonat"]
+                )
+                st.session_state["ed_kivonat"] = res["kivonat"]
+                if res["peldak"]:
+                    st.session_state["ed_peldak"] = res["peldak"]
+                if res["biblia"]:
+                    st.session_state["ed_biblia_sec"] = res["biblia"]
+                if res["merleg"]:
+                    st.session_state["ed_merleg"] = res["merleg"]
+                if res["topics"] and not st.session_state["ed_topics"].strip():
+                    st.session_state["ed_topics"] = res["topics"]
+                if res["bible_anchors"] and not st.session_state["ed_bible"].strip():
+                    st.session_state["ed_bible"] = res["bible_anchors"]
+
+                # Ha nincs még fájl ID, generálunk egyet automatikusan
+                if not st.session_state["ed_file_id"].strip():
+                    raw_slug = f"{st.session_state['ed_author'].split()[-1]}_{st.session_state['ed_title'][:25]}".lower()
+                    repl = {'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ö': 'o', 'ő': 'o', 'ú': 'u', 'ü': 'u', 'ű': 'u', ' ': '_'}
+                    for k, v in repl.items():
+                        raw_slug = raw_slug.replace(k, v)
+                    st.session_state["ed_file_id"] = re.sub(r'[^a-z0-9_]', '', raw_slug)
+
+            st.success("✅ Az AI elemzés elkészült! Görgess lejjebb, ellenőrizd a szövegeket, és kattints a Mentés gombra.")
+            st.rerun()
+
+    st.markdown("---")
+    st.subheader("2. Lépés: Tartalom ellenőrzése és mentése")
+
+    with st.form("save_book_form"):
+        topics_str = st.text_input("Témakörök (vesszővel elválasztva):", value=st.session_state["ed_topics"])
+        bible_str = st.text_input("Kulcs igehelyek (vesszővel elválasztva):", value=st.session_state["ed_bible"])
+
+        kivonat_txt = st.text_area("1. Mélykivonat (#### alfejezetekkel lenyitható blokkokként jelenik meg):", value=st.session_state["ed_kivonat"], height=320)
+        peldak_txt = st.text_area("2. Alapító Példák & Élettapasztalatok:", value=st.session_state["ed_peldak"], height=160)
+        biblia_txt = st.text_area("3. Bibliai alapozás és exegézis:", value=st.session_state["ed_biblia_sec"], height=180)
+        merleg_txt = st.text_area("4. Teológiai Mérleg (Erősségek és Kritikai pontok):", value=st.session_state["ed_merleg"], height=240)
+
+        save_btn = st.form_submit_button("💾 Könyv mentése / felülírása a könyvtárban")
 
         if save_btn:
-            if not file_id or not author or not title:
+            f_id = st.session_state["ed_file_id"].strip()
+            auth = st.session_state["ed_author"].strip()
+            tit = st.session_state["ed_title"].strip()
+            trad = st.session_state["ed_tradition"].strip()
+            yr = st.session_state["ed_year"]
+
+            if not f_id or not auth or not tit:
                 st.error("A fájl azonosító, a szerző és a cím megadása kötelező!")
             else:
-                clean_id = re.sub(r'[^a-zA-Z0-9_]', '', file_id.lower())
+                clean_id = re.sub(r'[^a-zA-Z0-9_]', '', f_id.lower())
                 topics_list = [t.strip() for t in topics_str.split(",") if t.strip()]
                 bible_list = [b.strip() for b in bible_str.split(",") if b.strip()]
 
-                sep = "---"
-                md_lines = [
-                    sep,
-                    f"id: {clean_id}",
-                    f'title: "{title}"',
-                    f'author: "{author}"',
-                    f'tradition: "{tradition}"',
-                    f"year: {int(year)}",
-                    f"topics: {json.dumps(topics_list, ensure_ascii=False)}",
-                    f"bible_anchors: {json.dumps(bible_list, ensure_ascii=False)}",
-                    sep,
-                    "",
-                    "### KIVONAT",
-                    kivonat_txt,
-                    "",
-                    "### PELDAK",
-                    peldak_txt,
-                    "",
-                    "### BIBLIA",
-                    biblia_txt,
-                    "",
-                    "### MERLEG",
-                    merleg_txt,
-                    ""
-                ]
-                md_content = "\n".join(md_lines)
+                target_path = save_book_markdown(
+                    clean_id, tit, auth, trad, yr,
+                    topics_list, bible_list,
+                    kivonat_txt, peldak_txt, biblia_txt, merleg_txt
+                )
+                # Frissítjük a session state-et is
+                st.session_state["ed_topics"] = topics_str
+                st.session_state["ed_bible"] = bible_str
+                st.session_state["ed_kivonat"] = kivonat_txt
+                st.session_state["ed_peldak"] = peldak_txt
+                st.session_state["ed_biblia_sec"] = biblia_txt
+                st.session_state["ed_merleg"] = merleg_txt
 
-                target_path = BOOKS_DIR / f"{clean_id}.md"
-                with open(target_path, "w", encoding="utf-8") as f:
-                    f.write(md_content)
-                st.success(f"Sikeresen elmentve: `{target_path}`! Most már kiválaszthatod a Könyvek menüben.")
+                st.success(f"Sikeresen elmentve: `{target_path}`! (Ne felejtsd el szinkronizálni a GitHub repóddal, ha Streamlit Cloudon futtatod!)")
