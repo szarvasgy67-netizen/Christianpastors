@@ -262,6 +262,12 @@ Teológiai irányzat: {tradition}
 Készítsd el a részletes, kb. 900-1300 szavas MÉLYKIVONATOT!
 """
     kivonat = call_gemini_custom(sys_step1, prompt_step1, max_tokens=8192, temperature=0.5)
+    if not kivonat or kivonat.strip().startswith("⚠️") or len(kivonat.strip()) < 100:
+        return {
+            "topics": "", "bible_anchors": "",
+            "kivonat": kivonat or "⚠️ Nem sikerült legenerálni a mélykivonatot. Próbáld újra!",
+            "peldak": "", "biblia": "", "merleg": ""
+        }
 
     sys_step2 = """
 Te egy objektív, több felekezeti nézőpontot (klasszikus református, evangéliumi, karizmatikus, anglikán) ismerő teológiai kritikus vagy.
