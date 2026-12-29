@@ -219,7 +219,7 @@ Teológiai irányzat: {tradition}
 
 Készítsd el a részletes, kb. 900-1300 szavas MÉLYKIVONATOT!
 """
-    kivonat = call_gemini_custom(sys_step1, prompt_step1, max_tokens=3500, temperature=0.5)
+    kivonat = call_gemini_custom(sys_step1, prompt_step1, max_tokens=8192, temperature=0.5)
 
     sys_step2 = """
 Te egy objektív, több felekezeti nézőpontot (klasszikus református, evangéliumi, karizmatikus, anglikán) ismerő teológiai kritikus vagy.
@@ -255,7 +255,7 @@ AZ ELKÉSZÜLT MÉLYKIVONAT:
 
 Most generáld le a ===TOPICS===, ===BIBLE_ANCHORS===, ===PELDAK===, ===BIBLIA=== és ===MERLEG=== szekciókat!
 """
-    step2_raw = call_gemini_custom(sys_step2, prompt_step2, max_tokens=2800, temperature=0.5)
+    step2_raw = call_gemini_custom(sys_step2, prompt_step2, max_tokens=8192, temperature=0.5)
 
     def extract_tag(text, start_tag, next_tags):
         if start_tag not in text:
