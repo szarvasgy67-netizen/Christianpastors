@@ -130,8 +130,9 @@ def call_gemini_custom(system_instruction, prompt, max_tokens=1500, temperature=
         st.session_state.pop("working_gemini_model", None)
         return f"⚠️ Hiba történt ({model_name}): {str(e)}"
 
-def call_gemini_fast(system_instruction, prompt):
-    return call_gemini_custom(system_instruction, prompt, max_tokens=1300, temperature=0.7)
+def call_gemini_fast(system_instruction, prompt):def call_gemini_fast(system_instruction, prompt):
+    return call_gemini_custom(system_instruction, prompt, max_tokens=4096, temperature=0.7)
+
 
 def generate_author_reply(book, user_name, stance, user_comment, past_debates):
     history_text = ""
