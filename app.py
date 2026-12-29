@@ -113,22 +113,63 @@ def call_gemini_custom(system_instruction, prompt, max_tokens=1500, temperature=
         except Exception:
             st.session_state["working_gemini_model"] = "gemini-3.8-flash"
 
-    model_name = st.session_state["working_gemini_model"]
+def call_gemini_custom(system_instruction, prompt, max_tokens=1500, temperature=0.7):
+    client = get_gemini_client()
+    if not client:
+        return "⚠️ Nem található GEMINI_API_KEY a Streamlit Secrets beállításokban."
 
-    try:
-        response = client.models.generate_content(
-            model=model_name,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=temperature,
-                max_output_tokens=max_tokens
+    if "working_gemini_model" not in st.session_state:
+        try:
+            available = [
+                m.name.replace("models/", "")
+                for m in client.models.list()
+                if "gemini" in m.name.lower()
+                and not any(old in m.name.lower() for old in ["1.5", "2.0", "2.5", "3.0", "3.1", "3.6", "3.7", "tts", "live", "image", "embedding"])
+            ]
+            preferred_order = [
+                "gemini-3.8-flash",
+                "gemini-4-hydrogen",
+                "gemini-3.5-flash-lite"
+            ]
+            chosen = next((m for m in preferred_order if m in available), None)
+            if chosen:
+                st.session_state["working_gemini_model"] = chosen
+            elif available:
+                st.session_state["working_gemini_model"] = sorted(available)[-1]
+            else:
+                st.session_state["working_gemini_model"] = "gemini-3.8-flash"
+        except Exception:
+            st.session_state["working_gemini_model"] = "gemini-3.8-flash"
+
+    fallback_models = [
+        st.session_state.get("working_gemini_model", "gemini-3.8-flash"),
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash"
+    ]
+    models_to_try = list(dict.fromkeys(fallback_models))
+
+    last_error = ""
+    for m_name in models_to_try:
+        try:
+            response = client.models.generate_content(
+                model=m_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=temperature,
+                    max_output_tokens=max_tokens
+                )
             )
-        )
-        return response.text
-    except Exception as e:
-        st.session_state.pop("working_gemini_model", None)
-        return f"⚠️ Hiba történt ({model_name}): {str(e)}"
+            st.session_state["working_gemini_model"] = m_name
+            return response.text
+        except Exception as e:
+            last_error = f"{m_name}: {str(e)}"
+            continue
+
+    st.session_state.pop("working_gemini_model", None)
+    return f"⚠️ Minden modell túlterhelt jelenleg. Utolsó hiba ({last_error})"
+
 
 def call_gemini_fast(system_instruction, prompt):
     return call_gemini_custom(system_instruction, prompt, max_tokens=4096, temperature=0.7)
